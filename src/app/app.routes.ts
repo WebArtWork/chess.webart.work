@@ -223,16 +223,16 @@ export const routes: Routes = [
 		loadComponent: () => import('./pages/online/online.component').then((m) => m.OnlineComponent),
 	},
 	{
-		// a 3D island with a giant chessboard; linked from Online, not in the bar
+		// The walkable temple is linked from Online.
 		path: 'world',
 		data: page('/world', 'World'),
 		loadComponent: () => import('./pages/world/world.component').then((m) => m.WorldComponent),
 	},
 	{
-		// the World's library: a Greek hall with a door to every theory lesson
+		// Existing links to the library open the same temple.
 		path: 'world/library',
 		data: page('/world/library', 'Library'),
-		loadComponent: () => import('./pages/world-library/world-library.component').then((m) => m.WorldLibraryComponent),
+		loadComponent: () => import('./pages/world/world.component').then((m) => m.WorldComponent),
 	},
 	{
 		// a tournament without a class

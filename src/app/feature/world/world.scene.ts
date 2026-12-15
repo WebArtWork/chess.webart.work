@@ -2,371 +2,533 @@ import type * as Three from 'three';
 
 type ThreeModule = typeof Three;
 
-/** One square of the board, in world units. */
-const SQUARE = 1;
-const LIGHT_SQUARE = 0xeed9b6;
-const DARK_SQUARE = 0x9c6b43;
-const WHITE_PIECE = 0xf4ecdc;
-const BLACK_PIECE = 0x2a2624;
-const BACK_RANK = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
+export interface TempleLesson {
+	slug: string;
+	title: string;
+	passed: boolean;
+	accent: number;
+	/** The master whose ideas the lesson follows: a statue of them stands in the room. */
+	master?: string;
+}
+
+export type WalkMode = 'paused' | 'locked' | 'drag';
 
 export interface WorldScene {
+	enter(): void;
 	dispose(): void;
 }
 
-/**
- * The World: a small island with a giant chessboard in the starting position, trees around it and a
- * sky. Drag to look around, scroll or pinch to zoom. Three.js is loaded only here, on this page.
- */
-export interface WorldOptions {
-	reducedMotion: boolean;
-	/** The temple's label, e.g. "Library". */
-	libraryLabel: string;
-	/** A click or tap on the temple. */
-	onLibrary(): void;
+interface WorldOptions {
+	lessons: TempleLesson[];
+	heading: string;
+	onMode(mode: WalkMode): void;
+	onRoom(slug: string | null): void;
+	onOpen(slug: string): void;
 }
 
-export async function createWorld(host: HTMLElement, options: WorldOptions): Promise<WorldScene> {
-	const reducedMotion = options.reducedMotion;
-	const THREE = await import('three');
-	const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+const HALL = 3.75;
+/** How far each lesson room reaches out from the hall. */
+const DEPTH = 9;
+/** The width of each lesson room along the hall, which is also the step from door to door. */
+const BAY = 8;
+const HEIGHT = 5.6;
+const DOOR = 2.35;
+const FRONT = 7;
+const EYE = 1.68;
+const RADIUS = 0.25;
+// a little faster, since the hall got longer with the bigger rooms
+const SPEED = 5.5;
+const MOVEMENT = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
 
+export async function createWorld(host: HTMLElement, options: WorldOptions): Promise<WorldScene> {
+	const THREE = await import('three');
 	const renderer = new THREE.WebGLRenderer({ antialias: true });
-	renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-	renderer.shadowMap.enabled = true;
-	renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-	renderer.domElement.style.display = 'block';
-	renderer.domElement.style.touchAction = 'none';
-	host.append(renderer.domElement);
+	renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+	const canvas = renderer.domElement;
+	canvas.style.display = 'block';
+	canvas.style.touchAction = 'none';
+	canvas.tabIndex = -1;
+	canvas.style.outline = 'none';
+	host.append(canvas);
 
 	const scene = new THREE.Scene();
-	scene.background = new THREE.Color(0xbfdcf5);
-	scene.fog = new THREE.Fog(0xbfdcf5, 30, 70);
+	scene.background = new THREE.Color(0x30241e);
+	scene.fog = new THREE.FogExp2(0x30241e, 0.037);
 
-	const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
-	camera.position.set(0, 10, 12);
+	const camera = new THREE.PerspectiveCamera(65, 1, 0.05, 65);
+	camera.position.set(0, EYE, 5.6);
+	camera.rotation.order = 'YXZ';
 
-	const controls = new OrbitControls(camera, renderer.domElement);
-	// a little behind the board, so the temple is in the first view too
-	controls.target.set(0, 1.2, -3);
-	controls.enableDamping = true;
-	controls.minDistance = 5;
-	controls.maxDistance = 45;
-	// never below the ground
-	controls.maxPolarAngle = Math.PI / 2.15;
-	controls.autoRotate = !reducedMotion;
-	controls.autoRotateSpeed = 0.4;
-	// the first touch stops the slow spin, so the view stays where it was left
-	controls.addEventListener('start', () => (controls.autoRotate = false));
+	const temple = buildTemple(THREE, scene, options);
+	const held = new Set<string>();
+	const events = new AbortController();
+	const listener = { signal: events.signal };
+	let mode: WalkMode = 'paused';
+	let dragging = false;
+	let room: string | null = null;
 
-	addLights(THREE, scene);
-	addIsland(THREE, scene);
-	addBoard(THREE, scene);
-	addPieces(THREE, scene);
-	addTrees(THREE, scene);
-	const temple = addTemple(THREE, scene, options.libraryLabel);
-
-	// the temple is the way into the library: a tap, not a drag, opens it
-	const canvas = renderer.domElement;
-	const raycaster = new THREE.Raycaster();
-	const pointer = new THREE.Vector2();
-	let pressed: { x: number; y: number } | null = null;
-	const templeAt = (event: PointerEvent) => {
-		const rect = canvas.getBoundingClientRect();
-		pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
-		raycaster.setFromCamera(pointer, camera);
-		return raycaster.intersectObject(temple, true).length > 0;
+	const setMode = (next: WalkMode) => {
+		if (mode === next) return;
+		held.clear();
+		dragging = false;
+		mode = next;
+		options.onMode(mode);
 	};
-	const onPointerDown = (event: PointerEvent) => (pressed = { x: event.clientX, y: event.clientY });
-	const onPointerUp = (event: PointerEvent) => {
-		const tapped = pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 6;
-		pressed = null;
-		if (tapped && templeAt(event)) options.onLibrary();
+	const enter = () => {
+		canvas.focus({ preventScroll: true });
+		if (!canvas.requestPointerLock) {
+			setMode('drag');
+			return;
+		}
+		try {
+			Promise.resolve(canvas.requestPointerLock()).catch(() => {
+				if (!events.signal.aborted && document.activeElement === canvas) setMode('drag');
+			});
+		} catch {
+			setMode('drag');
+		}
 	};
-	const onPointerMove = (event: PointerEvent) => {
-		if (event.pointerType === 'mouse' && !pressed) canvas.style.cursor = templeAt(event) ? 'pointer' : '';
-	};
-	canvas.addEventListener('pointerdown', onPointerDown);
-	canvas.addEventListener('pointerup', onPointerUp);
-	canvas.addEventListener('pointermove', onPointerMove);
+	document.addEventListener('pointerlockchange', () => {
+		if (document.pointerLockElement === canvas) setMode('locked');
+		else if (mode === 'locked') setMode('paused');
+	}, listener);
+	document.addEventListener('pointerlockerror', () => {
+		if (document.activeElement === canvas) setMode('drag');
+	}, listener);
+	window.addEventListener('keydown', (event) => {
+		if (mode === 'paused' || event.altKey || event.ctrlKey || event.metaKey) return;
+		if (MOVEMENT.includes(event.code)) {
+			held.add(event.code);
+			event.preventDefault();
+		}
+		if (event.code === 'Escape' && mode === 'drag') setMode('paused');
+		if (event.code === 'KeyE' && room && !event.repeat) {
+			event.preventDefault();
+			options.onOpen(room);
+		}
+	}, listener);
+	window.addEventListener('keyup', (event) => held.delete(event.code), listener);
+	window.addEventListener('blur', () => held.clear(), listener);
+	canvas.addEventListener('blur', () => {
+		if (mode === 'drag') setMode('paused');
+	}, listener);
+	canvas.addEventListener('pointerdown', (event) => {
+		if (mode !== 'drag' || event.button !== 0) return;
+		dragging = true;
+		canvas.setPointerCapture(event.pointerId);
+	}, listener);
+	canvas.addEventListener('lostpointercapture', () => (dragging = false), listener);
+	document.addEventListener('mousemove', (event) => {
+		if (mode !== 'locked' && !dragging) return;
+		needsRender = true;
+		camera.rotation.y -= event.movementX * 0.0024;
+		camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - event.movementY * 0.0024, -1.45, 1.45);
+	}, listener);
 
-	let framed = false;
+	let needsRender = true;
 	const resize = () => {
 		const { clientWidth: width, clientHeight: height } = host;
 		if (!width || !height) return;
 		renderer.setSize(width, height);
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
-		// the first view fits the whole board: a tall phone screen needs the camera further back
-		if (!framed) {
-			framed = true;
-			camera.position.multiplyScalar(Math.max(1, 0.85 / camera.aspect));
-		}
+		needsRender = true;
 	};
 	const observer = new ResizeObserver(resize);
 	observer.observe(host);
 	resize();
 
-	renderer.setAnimationLoop(() => {
-		controls.update();
-		renderer.render(scene, camera);
+	let previous = 0;
+	renderer.setAnimationLoop((time) => {
+		const dt = Math.min((time - previous) / 1000, 0.05);
+		previous = time;
+		const forward = Number(held.has('KeyW')) - Number(held.has('KeyS'));
+		const right = Number(held.has('KeyD')) - Number(held.has('KeyA'));
+		const { x, z } = camera.position;
+		if (forward || right) {
+			needsRender = true;
+			const yaw = camera.rotation.y;
+			const travel = (SPEED * dt) / Math.hypot(forward, right);
+			const dx = (right * Math.cos(yaw) - forward * Math.sin(yaw)) * travel;
+			const dz = (-forward * Math.cos(yaw) - right * Math.sin(yaw)) * travel;
+			// Test axes independently so walking at an angle slides along the stone.
+			if (!temple.blocked(x + dx, z)) camera.position.x += dx;
+			if (!temple.blocked(camera.position.x, z + dz)) camera.position.z += dz;
+		}
+		const nextRoom = temple.roomAt(camera.position.x, camera.position.z);
+		if (room !== nextRoom) {
+			room = nextRoom;
+			options.onRoom(room);
+		}
+		if (needsRender) {
+			renderer.render(scene, camera);
+			needsRender = false;
+		}
 	});
 
 	return {
+		enter,
 		dispose() {
-			renderer.setAnimationLoop(null);
+			events.abort();
+			if (document.pointerLockElement === canvas) document.exitPointerLock();
 			observer.disconnect();
-			controls.dispose();
-			canvas.removeEventListener('pointerdown', onPointerDown);
-			canvas.removeEventListener('pointerup', onPointerUp);
-			canvas.removeEventListener('pointermove', onPointerMove);
-			scene.traverse((object) => {
-				const mesh = object as Three.Mesh;
-				mesh.geometry?.dispose();
-				const material = mesh.material;
-				if (Array.isArray(material)) material.forEach((item) => item.dispose());
-				else material?.dispose();
-			});
+			renderer.setAnimationLoop(null);
+			temple.dispose();
 			renderer.dispose();
-			renderer.domElement.remove();
+			canvas.remove();
 		},
 	};
 }
 
-function addLights(THREE: ThreeModule, scene: Three.Scene) {
-	scene.add(new THREE.HemisphereLight(0xdfefff, 0x5a7a3a, 1.2));
-	const sun = new THREE.DirectionalLight(0xfff3dd, 2.2);
-	sun.position.set(8, 14, 6);
-	sun.castShadow = true;
-	sun.shadow.mapSize.set(2048, 2048);
-	const area = 12;
-	Object.assign(sun.shadow.camera, { left: -area, right: area, top: area, bottom: -area, near: 1, far: 40 });
-	sun.shadow.bias = -0.0005;
-	scene.add(sun);
-}
+function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptions) {
+	const rows = Math.ceil(options.lessons.length / 2);
+	const back = -rows * BAY;
+	const middle = (FRONT + back) / 2;
+	const length = FRONT - back;
+	const hallWidth = HALL * 2;
+	const geometry = new THREE.BoxGeometry(1, 1, 1);
+	const resources = new Set<Three.Material | Three.BufferGeometry | Three.Texture>([geometry]);
+	const walls: { x: number; z: number; width: number; depth: number }[] = [];
 
-function addIsland(THREE: ThreeModule, scene: Three.Scene) {
-	const grass = new THREE.Mesh(
-		new THREE.CylinderGeometry(18, 16, 1.2, 64),
-		new THREE.MeshStandardMaterial({ color: 0x7fb562, roughness: 1 }),
-	);
-	grass.position.y = -0.75;
-	grass.receiveShadow = true;
-	scene.add(grass);
-
-	const water = new THREE.Mesh(
-		new THREE.CircleGeometry(120, 64),
-		new THREE.MeshStandardMaterial({ color: 0x4f9fd1, roughness: 0.3, metalness: 0.1 }),
-	);
-	water.rotation.x = -Math.PI / 2;
-	water.position.y = -1.2;
-	scene.add(water);
-}
-
-function addBoard(THREE: ThreeModule, scene: Three.Scene) {
-	const frame = new THREE.Mesh(
-		new THREE.BoxGeometry(8 * SQUARE + 0.8, 0.3, 8 * SQUARE + 0.8),
-		new THREE.MeshStandardMaterial({ color: 0x5b3a22, roughness: 0.6 }),
-	);
-	frame.position.y = -0.15;
-	frame.castShadow = true;
-	frame.receiveShadow = true;
-	scene.add(frame);
-
-	const square = new THREE.BoxGeometry(SQUARE, 0.06, SQUARE);
-	const light = new THREE.MeshStandardMaterial({ color: LIGHT_SQUARE, roughness: 0.55 });
-	const dark = new THREE.MeshStandardMaterial({ color: DARK_SQUARE, roughness: 0.55 });
-	for (let file = 0; file < 8; file++) {
-		for (let rank = 0; rank < 8; rank++) {
-			const mesh = new THREE.Mesh(square, (file + rank) % 2 === 0 ? dark : light);
-			const [x, z] = squareAt(file, rank);
-			mesh.position.set(x, 0.03, z);
-			mesh.receiveShadow = true;
-			scene.add(mesh);
-		}
-	}
-}
-
-/** The centre of a square: files a–h run along x, ranks 1–8 from the near side (white) away. */
-function squareAt(file: number, rank: number): [number, number] {
-	return [(file - 3.5) * SQUARE, (3.5 - rank) * SQUARE];
-}
-
-function addPieces(THREE: ThreeModule, scene: Three.Scene) {
-	const white = new THREE.MeshStandardMaterial({ color: WHITE_PIECE, roughness: 0.35 });
-	const black = new THREE.MeshStandardMaterial({ color: BLACK_PIECE, roughness: 0.35 });
-	const shapes = pieceShapes(THREE);
-	const place = (type: string, file: number, rank: number, isWhite: boolean) => {
-		const piece = shapes[type](isWhite ? white : black);
-		const [x, z] = squareAt(file, rank);
-		piece.position.set(x, 0.06, z);
-		// knights face the other side
-		if (type === 'n') piece.rotation.y = isWhite ? Math.PI : 0;
-		scene.add(piece);
+	const texture = (canvas: HTMLCanvasElement, xRepeat = 1, yRepeat = 1) => {
+		const map = new THREE.CanvasTexture(canvas);
+		map.colorSpace = THREE.SRGBColorSpace;
+		map.wrapS = map.wrapT = THREE.RepeatWrapping;
+		map.repeat.set(xRepeat, yRepeat);
+		map.anisotropy = 4;
+		resources.add(map);
+		return map;
 	};
-	BACK_RANK.forEach((type, file) => {
-		place(type, file, 0, true);
-		place('p', file, 1, true);
-		place('p', file, 6, false);
-		place(type, file, 7, false);
-	});
-}
-
-/** Staunton-style pieces turned like on a lathe; the knight's head is cut from a flat profile. */
-function pieceShapes(THREE: ThreeModule): Record<string, (material: Three.Material) => Three.Group> {
-	const turned = (points: [number, number][]) =>
-		new THREE.LatheGeometry(
-			points.map(([r, y]) => new THREE.Vector2(r, y)),
-			48,
-		);
-	const base: [number, number][] = [
-		[0, 0],
-		[0.36, 0],
-		[0.36, 0.08],
-		[0.3, 0.12],
-		[0.3, 0.16],
-		[0.22, 0.2],
-	];
-	const body = {
-		p: turned([...base, [0.13, 0.42], [0.2, 0.46], [0.2, 0.5], [0, 0.5]]),
-		r: turned([...base, [0.2, 0.62], [0.26, 0.66], [0.26, 0.86], [0.18, 0.86], [0.18, 0.8], [0, 0.8]]),
-		b: turned([...base, [0.12, 0.62], [0.2, 0.66], [0.2, 0.7], [0, 0.7]]),
-		q: turned([...base, [0.13, 0.8], [0.24, 0.84], [0.24, 0.88], [0.15, 0.92], [0.24, 1.06], [0, 1.0]]),
-		k: turned([...base, [0.14, 0.82], [0.25, 0.86], [0.25, 0.9], [0.17, 0.94], [0.21, 1.06], [0, 1.08]]),
-		n: turned([...base, [0.2, 0.3], [0.24, 0.34], [0, 0.34]]),
-	};
-	const sphere = (radius: number) => new THREE.SphereGeometry(radius, 32, 16);
-	const knightHead = (() => {
-		const outline = new THREE.Shape();
-		outline.moveTo(-0.18, 0);
-		outline.lineTo(0.2, 0);
-		outline.quadraticCurveTo(0.26, 0.3, 0.12, 0.48);
-		outline.lineTo(0.3, 0.56);
-		outline.quadraticCurveTo(0.34, 0.66, 0.24, 0.72);
-		outline.lineTo(0.02, 0.8);
-		outline.lineTo(-0.06, 0.9);
-		outline.lineTo(-0.1, 0.78);
-		outline.quadraticCurveTo(-0.28, 0.6, -0.18, 0);
-		const geometry = new THREE.ExtrudeGeometry(outline, { depth: 0.22, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 3 });
-		geometry.translate(0, 0, -0.11);
-		return geometry;
-	})();
-
-	const group = (material: Three.Material, parts: [Three.BufferGeometry, number][]) => {
-		const result = new THREE.Group();
-		for (const [geometry, y] of parts) {
-			const mesh = new THREE.Mesh(geometry, material);
-			mesh.position.y = y;
-			mesh.castShadow = true;
-			mesh.receiveShadow = true;
-			result.add(mesh);
-		}
+	const material = (color: number, map: Three.Texture | null = null) => {
+		const result = new THREE.MeshStandardMaterial({ color, map, roughness: 0.86 });
+		resources.add(result);
 		return result;
 	};
-	const crossBar = new THREE.BoxGeometry(0.2, 0.06, 0.06);
-	const crossPost = new THREE.BoxGeometry(0.06, 0.22, 0.06);
+	const limestone = material(0xbda78b);
+	const marble = material(0xf0dcc0);
+	const shadowStone = material(0x75614c);
+	const red = material(0x873c29);
+	const blue = new THREE.MeshBasicMaterial({ color: 0x252e3a });
+	resources.add(blue);
+	const gold = material(0xc58d46);
+	const ivory = material(0xecd5ae);
+	const dark = material(0x3c2922);
+	const floor = material(0xc5b49a, texture(marbleTiles(), hallWidth / 2, length / 2));
+	const roomFloor = material(0xbaa48c, texture(marbleTiles(), DEPTH / 2, BAY / 2));
+	const frieze = texture(meander());
+	const friezeMaterial = material(0xffffff, frieze);
+	const roomAccents = new Map<number, Three.Material>();
+	const flame = new THREE.MeshBasicMaterial({ color: 0xffb24b });
+	resources.add(flame);
+
+	const mesh = (shape: Three.BufferGeometry, surface: Three.Material, x: number, y: number, z: number, parent: Three.Object3D = scene) => {
+		const object = new THREE.Mesh(shape, surface);
+		object.position.set(x, y, z);
+		parent.add(object);
+		return object;
+	};
+	const box = (surface: Three.Material, x: number, y: number, z: number, width: number, height: number, depth: number, parent: Three.Object3D = scene) => {
+		const object = mesh(geometry, surface, x, y, z, parent);
+		object.scale.set(width, height, depth);
+		return object;
+	};
+	const wall = (x: number, z: number, width: number, depth: number) => {
+		walls.push({ x, z, width, depth });
+		box(limestone, x, HEIGHT / 2, z, width, HEIGHT, depth);
+		box(shadowStone, x, 0.15, z, width + 0.08, 0.3, depth + 0.08);
+	};
+	const plane = new THREE.PlaneGeometry(1, 1);
+	resources.add(plane);
+	const panel = (surface: Three.Material, x: number, y: number, z: number, width: number, height: number, yaw: number) => {
+		const object = mesh(plane, surface, x, y, z);
+		object.scale.set(width, height, 1);
+		object.rotation.y = yaw;
+		return object;
+	};
+	const shaftSegments = 100;
+	const fluted = new THREE.CylinderGeometry(0.23, 0.32, 4.28, shaftSegments, 1, true);
+	const position = fluted.attributes['position'];
+	for (let i = 0; i < position.count; i++) {
+		const fluteSegment = (i % (shaftSegments + 1)) % 5;
+		const inset = fluteSegment > 0 && fluteSegment < 4 ? 0.9 : 1;
+		position.setX(i, position.getX(i) * inset);
+		position.setZ(i, position.getZ(i) * inset);
+	}
+	fluted.computeVertexNormals();
+	resources.add(fluted);
+	const pediment = new THREE.Shape();
+	pediment.moveTo(-1.55, 0);
+	pediment.lineTo(1.55, 0);
+	pediment.lineTo(0, 0.48);
+	pediment.closePath();
+	const gable = new THREE.ExtrudeGeometry(pediment, { depth: 0.09, bevelEnabled: false });
+	const bowl = new THREE.CylinderGeometry(0.25, 0.1, 0.17, 16);
+	const ember = new THREE.ConeGeometry(0.12, 0.36, 8);
+	const urn = new THREE.LatheGeometry([[0, 0], [0.14, 0], [0.14, 0.05], [0.24, 0.32], [0.17, 0.47], [0.1, 0.51], [0.1, 0.59], [0.15, 0.6], [0.15, 0.65]].map(([r, y]) => new THREE.Vector2(r, y)), 24);
+	// a robed marble figure: a stylised statue, not a portrait of anyone
+	const robe = new THREE.LatheGeometry(
+		[[0, 0], [0.42, 0], [0.4, 0.15], [0.33, 0.8], [0.27, 1.25], [0.3, 1.55], [0.27, 1.68], [0.12, 1.76], [0.09, 1.84], [0, 1.84]].map(([r, y]) => new THREE.Vector2(r, y)),
+		32,
+	);
+	const head = new THREE.SphereGeometry(0.17, 24, 16);
+	const arm = new THREE.CylinderGeometry(0.065, 0.075, 0.72, 12);
+	const king = new THREE.LatheGeometry(
+		[[0, 0], [0.09, 0], [0.09, 0.03], [0.05, 0.06], [0.035, 0.2], [0.07, 0.23], [0.05, 0.26], [0.06, 0.3], [0, 0.31]].map(([r, y]) => new THREE.Vector2(r, y)),
+		16,
+	);
+	for (const shape of [gable, bowl, ember, urn, robe, head, arm, king]) resources.add(shape);
+	const statue = (name: string, x: number, z: number, yaw: number) => {
+		const figure = new THREE.Group();
+		figure.position.set(x, 0, z);
+		figure.rotation.y = yaw;
+		scene.add(figure);
+		box(shadowStone, 0, 0.1, 0, 1.3, 0.2, 1.3, figure);
+		box(marble, 0, 0.55, 0, 1.05, 0.7, 1.05, figure);
+		box(ivory, 0, 0.95, 0, 1.15, 0.1, 1.15, figure);
+		mesh(robe, marble, 0, 1.0, 0, figure);
+		mesh(head, marble, 0, 3.0, 0, figure);
+		// one arm hangs down, the other holds a king out towards the visitor
+		const down = mesh(arm, marble, -0.33, 2.2, 0, figure);
+		down.rotation.z = -0.12;
+		const out = mesh(arm, marble, 0.3, 2.3, 0.25, figure);
+		out.rotation.x = Math.PI / 2.6;
+		mesh(king, gold, 0.3, 2.42, 0.6, figure);
+		// the name on the pedestal, facing the visitor
+		const plate = mesh(plane, material(0xffffff, texture(plaqueCanvas(name, false))), 0, 0.58, 0.531, figure);
+		plate.scale.set(0.98, 0.98 * 0.28, 1);
+		walls.push({ x, z, width: 1.3, depth: 1.3 });
+	};
+
+	const column = (x: number, z: number) => {
+		box(shadowStone, x, 0.1, z, 0.78, 0.2, 0.78);
+		box(marble, x, 0.24, z, 0.66, 0.16, 0.66);
+		mesh(fluted, marble, x, 2.45, z);
+		box(marble, x, 4.65, z, 0.67, 0.2, 0.67);
+		box(ivory, x, 4.81, z, 0.8, 0.15, 0.8);
+		walls.push({ x, z, width: 0.78, depth: 0.78 });
+	};
+	const boardTexture = document.createElement('canvas');
+	boardTexture.width = boardTexture.height = 128;
+	const boardContext = boardTexture.getContext('2d')!;
+	for (let rank = 0; rank < 8; rank++) {
+		for (let file = 0; file < 8; file++) {
+			boardContext.fillStyle = (rank + file) % 2 ? '#e7cca2' : '#634630';
+			boardContext.fillRect(file * 16, rank * 16, 16, 16);
+		}
+	}
+	const squares = material(0xffffff, texture(boardTexture));
+	const plaque = (title: string, passed: boolean, x: number, y: number, z: number, yaw: number, width = 2.58) =>
+		panel(material(0xffffff, texture(plaqueCanvas(title, passed))), x, y, z, width, width * 0.28, yaw);
+
+	scene.add(new THREE.HemisphereLight(0xffead1, 0x917258, 1.75));
+	const warmLight = new THREE.DirectionalLight(0xffddaa, 1.8);
+	warmLight.position.set(-4, 8, 6);
+	scene.add(warmLight);
+	const fill = new THREE.DirectionalLight(0xd5ddec, 0.95);
+	fill.position.set(5, 2, -7);
+	scene.add(fill);
+
+	const slab = mesh(plane, floor, 0, 0, middle);
+	slab.rotation.x = -Math.PI / 2;
+	slab.scale.set(hallWidth, length, 1);
+	box(blue, 0, HEIGHT + 0.065, middle, hallWidth, 0.13, length);
+	box(red, 0, -0.012, middle, 2.38, 0.03, length - 1.15);
+	for (const side of [-1, 1]) {
+		box(gold, side * 1.12, 0.003, middle, 0.045, 0.012, length - 1.2);
+		box(shadowStone, side * (HALL - 0.21), 4.98, middle, 0.4, 0.26, length);
+	}
+	for (let z = FRONT - 0.45; z > back; z -= BAY / 2) {
+		box(marble, 0, HEIGHT - 0.11, z, hallWidth, 0.24, 0.25);
+		for (const x of [-2.46, 0, 2.46]) {
+			box(shadowStone, x, HEIGHT - 0.08, z - BAY / 4, 0.13, 0.19, BAY / 2);
+			box(gold, x, HEIGHT - 0.19, z, 0.22, 0.1, 0.32);
+		}
+	}
+	wall(0, FRONT, hallWidth + 0.3, 0.3);
+	wall(0, back, hallWidth + 0.3, 0.3);
+	plaque(options.heading, false, 0, 3.28, back + 0.17, 0, 5.3);
+
+	for (const side of [-1, 1]) {
+		wall(side * HALL, FRONT / 2, 0.28, FRONT);
+		column(side * (HALL - 0.52), 2.3);
+	}
+	for (let row = 0; row < rows; row++) {
+		const z = -(row + 0.5) * BAY;
+		for (const side of [-1, 1]) {
+			const lesson = options.lessons[row * 2 + Number(side === 1)];
+			const x = side * HALL;
+			const yaw = -side * Math.PI / 2;
+			if (!lesson) {
+				wall(x, z, 0.3, BAY);
+				continue;
+			}
+			const jamb = (BAY - DOOR) / 2;
+			for (const offset of [-1, 1]) {
+				wall(x, z + offset * (DOOR / 2 + jamb / 2), 0.3, jamb);
+				box(marble, x - side * 0.12, 1.53, z + offset * (DOOR / 2 + 0.09), 0.39, 3.06, 0.18);
+			}
+			box(limestone, x, 4.29, z, 0.3, 2.62, DOOR);
+			box(marble, x - side * 0.16, 3.07, z, 0.47, 0.22, 2.94);
+			mesh(gable, marble, x - side * 0.2, 3.92, z).rotation.y = yaw;
+			plaque(lesson.title, lesson.passed, x - side * 0.205, 3.55, z, yaw);
+			panel(friezeMaterial, x - side * 0.163, 4.57, z, BAY, 0.36, yaw);
+			column(x - side * 0.54, z + BAY / 2 - 0.45);
+			const torchX = x - side * 0.38;
+			mesh(bowl, gold, torchX, 2.17, z - 1.85);
+			mesh(ember, flame, torchX, 2.38, z - 1.85);
+
+			const centerX = x + side * DEPTH / 2;
+			const outerX = x + side * DEPTH;
+			const chamber = mesh(plane, roomFloor, centerX, 0, z);
+			chamber.rotation.x = -Math.PI / 2;
+			chamber.scale.set(DEPTH, BAY, 1);
+			box(blue, centerX, HEIGHT + 0.065, z, DEPTH, 0.13, BAY);
+			wall(outerX, z, 0.3, BAY);
+			wall(centerX, z + BAY / 2, DEPTH + 0.3, 0.3);
+			if (!options.lessons[(row + 1) * 2 + Number(side === 1)]) {
+				wall(centerX, z - BAY / 2, DEPTH + 0.3, 0.3);
+			}
+			let accent = roomAccents.get(lesson.accent);
+			if (!accent) {
+				accent = material(lesson.accent);
+				roomAccents.set(lesson.accent, accent);
+			}
+			box(accent, outerX - side * 0.19, 2.72, z, 0.1, 2.45, 3.85);
+			panel(friezeMaterial, outerX - side * 0.25, 3.78, z, 3.85, 0.32, yaw);
+			plaque(lesson.title, lesson.passed, outerX - side * 0.251, 2.78, z, yaw, 3.5);
+			// the board table stands in the middle of the room
+			const tableX = centerX;
+			box(shadowStone, tableX, 0.1, z, 1.34, 0.2, 1.34);
+			box(marble, tableX, 0.54, z, 0.86, 0.94, 0.86);
+			box(dark, tableX, 1.025, z, 1.21, 0.1, 1.21);
+			walls.push({ x: tableX, z, width: 1.34, depth: 1.34 });
+			const board = mesh(plane, squares, tableX, 1.077, z);
+			board.rotation.x = -Math.PI / 2;
+			board.scale.set(1.12, 1.12, 1);
+			for (const offset of [-(BAY / 2 - 0.9), BAY / 2 - 0.9]) {
+				const urnX = outerX - side * 0.53;
+				box(marble, urnX, 0.24, z + offset, 0.68, 0.48, 0.68);
+				mesh(urn, red, urnX, 0.48, z + offset);
+				walls.push({ x: urnX, z: z + offset, width: 0.68, depth: 0.68 });
+			}
+			// the master of this lesson, beside the table, turned to face the door
+			if (lesson.master) statue(lesson.master, centerX + side * 1.9, z - 2.1, -side * Math.PI / 2);
+		}
+	}
 
 	return {
-		p: (material) => group(material, [[body.p, 0], [sphere(0.15), 0.6]]),
-		r: (material) => group(material, [[body.r, 0]]),
-		b: (material) => group(material, [[body.b, 0], [sphere(0.15), 0.82], [sphere(0.05), 1.0]]),
-		q: (material) => group(material, [[body.q, 0], [sphere(0.07), 1.06]]),
-		k: (material) => group(material, [[body.k, 0], [crossPost, 1.18], [crossBar, 1.2]]),
-		n: (material) => group(material, [[body.n, 0], [knightHead, 0.3]]),
+		blocked(x: number, z: number) {
+			return walls.some((wall) => Math.abs(x - wall.x) < wall.width / 2 + RADIUS && Math.abs(z - wall.z) < wall.depth / 2 + RADIUS);
+		},
+		roomAt(x: number, z: number) {
+			if (Math.abs(x) <= HALL + 0.15 || z >= 0 || z <= back) return null;
+			return options.lessons[Math.floor(-z / BAY) * 2 + Number(x > 0)]?.slug ?? null;
+		},
+		dispose() {
+			resources.forEach((resource) => resource.dispose());
+		},
 	};
 }
 
-function addTrees(THREE: ThreeModule, scene: Three.Scene) {
-	const trunk = new THREE.CylinderGeometry(0.12, 0.18, 1, 8);
-	const crown = new THREE.ConeGeometry(0.8, 2, 10);
-	const bark = new THREE.MeshStandardMaterial({ color: 0x6b4a2b, roughness: 1 });
-	const leaves = new THREE.MeshStandardMaterial({ color: 0x3f7f3a, roughness: 0.9 });
-	// a fixed ring, so the world looks the same on every visit
-	const count = 22;
-	for (let i = 0; i < count; i++) {
-		const angle = (i / count) * Math.PI * 2 + (i % 3) * 0.12;
-		const distance = 9.5 + ((i * 7) % 5) * 1.3;
-		const scale = 0.8 + ((i * 5) % 4) * 0.2;
-		// leave room for the temple behind the black pieces
-		if (Math.sin(angle) < -0.8) continue;
-		const tree = new THREE.Group();
-		const stem = new THREE.Mesh(trunk, bark);
-		stem.position.y = 0.5;
-		const top = new THREE.Mesh(crown, leaves);
-		top.position.y = 1.8;
-		for (const part of [stem, top]) {
-			part.castShadow = true;
-			tree.add(part);
-		}
-		tree.position.set(Math.cos(angle) * distance, -0.15, Math.sin(angle) * distance);
-		tree.scale.setScalar(scale);
-		scene.add(tree);
-	}
-}
-
-/** The library: a small Greek temple behind the black pieces, with six columns, a pediment and a sign. */
-function addTemple(THREE: ThreeModule, scene: Three.Scene, label: string): Three.Group {
-	const marble = new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.45 });
-	const fluted = new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.45, flatShading: true });
-	const roofMaterial = new THREE.MeshStandardMaterial({ color: 0xa4502e, roughness: 0.8 });
-	const temple = new THREE.Group();
-	const add = (mesh: Three.Mesh, x: number, y: number, z: number) => {
-		mesh.position.set(x, y, z);
-		mesh.castShadow = true;
-		mesh.receiveShadow = true;
-		temple.add(mesh);
-		return mesh;
-	};
-
-	// three steps up to the floor
-	for (let step = 0; step < 3; step++) {
-		add(new THREE.Mesh(new THREE.BoxGeometry(7.4 - step * 0.5, 0.25, 5 - step * 0.5), marble), 0, 0.125 + step * 0.25, 0);
-	}
-	// six columns in front, four behind
-	const column = new THREE.CylinderGeometry(0.26, 0.32, 3.2, 16);
-	const capital = new THREE.BoxGeometry(0.75, 0.18, 0.75);
-	for (const [z, count] of [[1.6, 6], [-1.6, 4]] as const) {
-		for (let i = 0; i < count; i++) {
-			const x = (i - (count - 1) / 2) * (count === 6 ? 1.15 : 1.9);
-			add(new THREE.Mesh(column, fluted), x, 0.75 + 1.6, z);
-			add(new THREE.Mesh(capital, marble), x, 0.75 + 3.29, z);
-		}
-	}
-	// the dark doorway inside, between the columns
-	add(new THREE.Mesh(new THREE.BoxGeometry(5.4, 3.2, 2.6), new THREE.MeshStandardMaterial({ color: 0x3a2c1c, roughness: 1 })), 0, 2.35, -0.2);
-	const doorway = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.3), new THREE.MeshStandardMaterial({ color: 0xffd8a0, emissive: 0x8a5a20, roughness: 1 }));
-	add(doorway, 0, 1.9, 1.11);
-	// the beam and the triangular pediment
-	add(new THREE.Mesh(new THREE.BoxGeometry(7, 0.45, 4.4), marble), 0, 4.6, 0);
-	const gable = new THREE.Shape();
-	gable.moveTo(-3.6, 0);
-	gable.lineTo(3.6, 0);
-	gable.lineTo(0, 1.1);
-	gable.closePath();
-	const pediment = new THREE.ExtrudeGeometry(gable, { depth: 4.6, bevelEnabled: false });
-	pediment.translate(0, 0, -2.3);
-	add(new THREE.Mesh(pediment, roofMaterial), 0, 4.82, 0);
-
-	// the sign on the beam
+function plaqueCanvas(title: string, passed: boolean): HTMLCanvasElement {
 	const canvas = document.createElement('canvas');
-	canvas.width = 512;
-	canvas.height = 64;
+	canvas.width = 768;
+	canvas.height = 216;
 	const context = canvas.getContext('2d')!;
-	context.fillStyle = '#f1ece2';
-	context.fillRect(0, 0, 512, 64);
-	context.fillStyle = '#5a4630';
-	context.font = '700 40px Georgia, "Times New Roman", serif';
+	context.fillStyle = '#ecdbba';
+	context.fillRect(0, 0, canvas.width, canvas.height);
+	context.strokeStyle = passed ? '#a67325' : '#92714f';
+	context.lineWidth = 7;
+	context.strokeRect(12, 12, canvas.width - 24, canvas.height - 24);
+	context.fillStyle = '#392719';
+	context.font = 'bold 52px Georgia, serif';
 	context.textAlign = 'center';
 	context.textBaseline = 'middle';
-	context.fillText(label.toUpperCase(), 256, 34, 480);
-	const sign = new THREE.CanvasTexture(canvas);
-	sign.colorSpace = THREE.SRGBColorSpace;
-	const plate = new THREE.Mesh(new THREE.PlaneGeometry(4, 0.5), new THREE.MeshStandardMaterial({ map: sign, roughness: 0.5 }));
-	plate.position.set(0, 4.6, 2.21);
-	temple.add(plate);
+	const lines = wrap(context, title, 635);
+	lines.forEach((line, index) => context.fillText(line, 384, 108 + (index - (lines.length - 1) / 2) * 55, 635));
+	if (passed) {
+		context.fillStyle = '#976820';
+		context.font = 'bold 40px Georgia, serif';
+		context.fillText('✓', 716, 39);
+	}
+	return canvas;
+}
 
-	// behind the black pieces, facing the board
-	temple.position.set(0, -0.15, -12.5);
-	scene.add(temple);
-	return temple;
+/** One tile of the floor: four slabs, two light and two grey-veined. */
+function marbleTiles(): HTMLCanvasElement {
+	const canvas = document.createElement('canvas');
+	canvas.width = canvas.height = 256;
+	const context = canvas.getContext('2d')!;
+	const colors = ['#f3efe6', '#d9d3c7', '#d9d3c7', '#f3efe6'];
+	colors.forEach((color, i) => {
+		context.fillStyle = color;
+		context.fillRect((i % 2) * 128, Math.floor(i / 2) * 128, 128, 128);
+	});
+	// a few fixed veins, so the floor looks the same every time
+	context.strokeStyle = 'rgba(120, 110, 95, 0.25)';
+	context.lineWidth = 2;
+	for (const [x1, y1, x2, y2] of [
+		[10, 30, 120, 90],
+		[140, 20, 250, 110],
+		[20, 160, 110, 250],
+		[150, 140, 240, 230],
+	]) {
+		context.beginPath();
+		context.moveTo(x1, y1);
+		context.quadraticCurveTo((x1 + x2) / 2 + 20, (y1 + y2) / 2 - 20, x2, y2);
+		context.stroke();
+	}
+	context.strokeStyle = 'rgba(90, 80, 70, 0.35)';
+	context.strokeRect(0, 0, 256, 256);
+	return canvas;
+}
+
+/** One repeat of the Greek key (meander), gold on terracotta. */
+function meander(): HTMLCanvasElement {
+	const canvas = document.createElement('canvas');
+	canvas.width = 128;
+	canvas.height = 64;
+	const context = canvas.getContext('2d')!;
+	context.fillStyle = '#a4502e';
+	context.fillRect(0, 0, 128, 64);
+	context.strokeStyle = '#e2c27a';
+	context.lineWidth = 7;
+	context.lineCap = 'square';
+	context.beginPath();
+	// a square spiral, then the link to the next one
+	const path: [number, number][] = [
+		[4, 56],
+		[4, 8],
+		[60, 8],
+		[60, 44],
+		[24, 44],
+		[24, 24],
+		[42, 24],
+		[42, 32],
+	];
+	path.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+	context.moveTo(4, 56);
+	context.lineTo(128, 56);
+	context.stroke();
+	context.beginPath();
+	path.forEach(([x, y], i) => (i ? context.lineTo(x + 64, y) : context.moveTo(x + 64, y)));
+	context.stroke();
+	return canvas;
+}
+
+function wrap(context: CanvasRenderingContext2D, text: string, width: number): string[] {
+	const lines: string[] = [];
+	let line = '';
+	for (const word of text.split(/\s+/)) {
+		const next = line ? `${line} ${word}` : word;
+		if (context.measureText(next).width > width && line) {
+			lines.push(line);
+			line = word;
+		} else {
+			line = next;
+		}
+	}
+	if (line) lines.push(line);
+	if (lines.length > 3) lines[2] = `${lines[2].replace(/\s*\S+$/, '')}…`;
+	return lines;
 }

@@ -2,46 +2,63 @@ import { afterNextRender, Component, DestroyRef, ElementRef, inject, NgZone, sig
 import { Router, RouterLink } from '@angular/router';
 import { I18nService } from '../../feature/i18n/i18n.service';
 import { TPipe } from '../../feature/i18n/t.pipe';
-import type { WorldScene } from '../../feature/world/world.scene';
+import { THEORY_CATALOG, THEORY_GROUPS } from '../../feature/theory/theory.catalog';
+import { TheoryProgressService } from '../../feature/theory/theory-progress.service';
+import type { WalkMode, WorldScene } from '../../feature/world/world.scene';
 
-/** The World: a 3D island with a giant chessboard. Reached from the Online page, not from the bar. */
+const ACCENTS = { fundamentals: 0x8f4934, masters: 0x3f6158, ukrainian: 0x3d536f, openings: 0x8b652f };
+const LESSONS = THEORY_GROUPS.flatMap((group) => THEORY_CATALOG.filter((card) => card.group === group.value));
+
 @Component({
 	imports: [RouterLink, TPipe],
 	templateUrl: './world.component.html',
 })
 export class WorldComponent {
 	private readonly _host = viewChild.required<ElementRef<HTMLElement>>('host');
+	private _scene: WorldScene | null = null;
+	protected readonly count = LESSONS.length;
 	protected readonly loading = signal(true);
 	protected readonly failed = signal(false);
+	protected readonly mode = signal<WalkMode>('paused');
+	protected readonly room = signal<(typeof LESSONS)[number] | null>(null);
 
 	constructor() {
 		const i18n = inject(I18nService);
+		const progress = inject(TheoryProgressService);
 		const router = inject(Router);
 		const zone = inject(NgZone);
-		let scene: WorldScene | null = null;
-		let destroyed = false;
-		inject(DestroyRef).onDestroy(() => {
-			destroyed = true;
-			scene?.dispose();
-		});
-		afterNextRender(async () => {
+		const destroyRef = inject(DestroyRef);
+		destroyRef.onDestroy(() => this._scene?.dispose());
+
+		afterNextRender(() => zone.runOutsideAngular(async () => {
 			try {
 				const { createWorld } = await import('../../feature/world/world.scene');
+				if (destroyRef.destroyed) return;
 				const created = await createWorld(this._host().nativeElement, {
-					reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
-					libraryLabel: i18n.t('Library'),
-					onLibrary: () => zone.run(() => void router.navigate(['/world/library'])),
+					lessons: LESSONS.map((card) => ({
+						slug: card.slug,
+						title: i18n.t(card.title),
+						passed: !!progress.get(card.slug).checked,
+						accent: ACCENTS[card.group],
+						master: card.inspiredBy && i18n.t(card.inspiredBy),
+					})),
+					heading: i18n.t('Temple of chess'),
+					onMode: (mode) => zone.run(() => this.mode.set(mode)),
+					onRoom: (slug) => zone.run(() => this.room.set(LESSONS.find((card) => card.slug === slug) ?? null)),
+					onOpen: (slug) => zone.run(() => void router.navigate(['/theory', slug])),
 				});
-				// the user may have left while Three.js was loading
-				if (destroyed) created.dispose();
-				else scene = created;
+				if (destroyRef.destroyed) created.dispose();
+				else this._scene = created;
 			} catch (error) {
-				// e.g. WebGL turned off or not supported
 				console.error('Could not open the World.', error);
-				this.failed.set(true);
+				if (!destroyRef.destroyed) this.failed.set(true);
 			} finally {
-				this.loading.set(false);
+				if (!destroyRef.destroyed) this.loading.set(false);
 			}
-		});
+		}));
+	}
+
+	protected enter(): void {
+		this._scene?.enter();
 	}
 }
