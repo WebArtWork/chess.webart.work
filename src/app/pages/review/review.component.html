@@ -72,34 +72,5 @@
 				<p class="text-sm text-mute">{{ 'Coming up later: {count}' | t: { count: upcoming() } }}</p>
 			}
 		</section>
-
-		<section class="ds-card gap-3 p-4">
-			<div>
-				<h2 class="font-semibold">{{ 'Mistakes from your own games' | t }}</h2>
-				<p class="text-sm text-mute">
-					{{ 'The engine checks your last 5 saved games and adds every move that gave away 1.5 pawns or more. It runs in your browser and takes a few minutes.' | t }}
-				</p>
-			</div>
-			@if (auth.user()) {
-				@if (scanning()) {
-					<p class="text-sm" role="status">
-						@if (scanned(); as progress) {
-							{{ 'Checked {done} of {total} positions…' | t: { done: progress.done, total: progress.total } }}
-						} @else {
-							{{ 'Loading your saved games…' | t }}
-						}
-					</p>
-					<button class="ds-btn ds-btn-outline self-start" type="button" (click)="stopScan()">{{ 'Stop' | t }}</button>
-				} @else {
-					<button class="ds-btn ds-btn-outline self-start" type="button" (click)="scan()">{{ 'Find my mistakes' | t }}</button>
-				}
-				@if (scanResult(); as result) {
-					<p class="text-sm" role="status">{{ result }}</p>
-				}
-			} @else {
-				<p class="text-sm">{{ 'Sign in and save games from the analysis board to use this.' | t }}</p>
-				<a class="ds-btn ds-btn-outline self-start" routerLink="/sign-in">{{ 'Sign in' | t }}</a>
-			}
-		</section>
 	</section>
 }

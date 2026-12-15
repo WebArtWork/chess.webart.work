@@ -3,8 +3,8 @@
 	"version": "22.0.1",
 	"license": "GPL-3.0-or-later",
 	"scripts": {
-		"start": "ng serve",
-		"build": "ng build --configuration=production && node tools/licenses/copy-licenses.mjs",
+		"start": "node --max-old-space-size=8192 node_modules/@angular/cli/bin/ng.js serve",
+		"build": "node --max-old-space-size=8192 node_modules/@angular/cli/bin/ng.js build --configuration=production && node tools/licenses/copy-licenses.mjs",
 		"build:seo": "npm run seo:check-images && npm run build && node tools/seo/generate-static-seo.mjs && node tools/seo/check-images.mjs --built",
 		"seo:check-images": "node tools/seo/check-images.mjs",
 		"rules": "firebase deploy --only firestore:rules --project chess-d92e1",
@@ -50,6 +50,7 @@
 		"qrcode": "^1.5.4",
 		"rxjs": "7.8.2",
 		"stockfish": "^18.0.8",
+		"three": "^0.187.0",
 		"tslib": "2.9.1"
 	},
 	"devDependencies": {
@@ -61,6 +62,7 @@
 		"@types/express": "5.0.6",
 		"@types/node": "25.9.12",
 		"@types/qrcode": "^1.5.6",
+		"@types/three": "^0.187.0",
 		"ng-packagr": "22.3.0",
 		"postcss": "8.5.34",
 		"prettier": "3.10.2",

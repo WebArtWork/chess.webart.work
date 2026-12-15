@@ -8,10 +8,13 @@ export interface NavLink {
 	matches?: string[];
 }
 
-/** Each link opens a hub; every mode page sits under its hub's path, so the prefix match marks it. */
+/**
+ * Each link opens a hub; every mode page sits under its hub's path, so the prefix match marks it.
+ * Online gathers playing with people: tournaments, classes and friends.
+ */
 export const NAV_LINKS: NavLink[] = [
 	{ label: 'Theory', path: '/theory', icon: 'study' },
 	{ label: 'Library', path: '/library', icon: 'library' },
 	{ label: 'Practice', path: '/practice', icon: 'play' },
-	{ label: 'Class', path: '/classes', icon: 'users', matches: ['/classes', '/class', '/lesson'] },
+	{ label: 'Online', path: '/online', icon: 'users', matches: ['/online', '/world', '/tournament', '/classes', '/class', '/lesson'] },
 ];

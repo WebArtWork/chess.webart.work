@@ -88,6 +88,12 @@ export class LessonComponent {
 
 	protected readonly uid = computed(() => this._user()?.uid ?? '');
 	protected readonly isOwner = computed(() => !!this.klass() && this.klass()?.ownerUid === this.uid());
+	/** A tournament without a class: no opening lesson to study, so it opens on the standings. */
+	protected readonly isTournament = computed(() => this.klass()?.kind === 'tournament');
+	protected readonly inviteUrl = computed(() =>
+		typeof location === 'undefined' ? '' : `${location.origin}/tournament/${this._classId}`,
+	);
+	protected readonly copied = signal(false);
 	protected readonly open = computed(() => this.lesson()?.status === 'open');
 	protected readonly me = computed(() => this.players().find((player) => player.uid === this.uid()) ?? null);
 	protected readonly readyCount = computed(() => this.players().filter((player) => player.ready).length);
@@ -240,6 +246,16 @@ export class LessonComponent {
 			const language = this._i18n.language();
 			if (slug) void this._i18n.loadPage(`/i18n/theory/${slug}/`, language);
 		});
+	}
+
+	protected async copyInvite() {
+		try {
+			await navigator.clipboard.writeText(this.inviteUrl());
+			this.copied.set(true);
+			setTimeout(() => this.copied.set(false), 1500);
+		} catch {
+			/* the field stays selectable for copying by hand */
+		}
 	}
 
 	/** Reads the lesson again. With nothing new the screen looks the same, so the icon spins and then ticks. */
@@ -497,6 +513,7 @@ export class LessonComponent {
 				this.failed.set(true);
 				return;
 			}
+			if (first && klass.kind === 'tournament') this.view.set('tournament');
 			const lesson = await this._lessons.latest(this._classId);
 			this.lesson.set(lesson);
 			this.failed.set(false);

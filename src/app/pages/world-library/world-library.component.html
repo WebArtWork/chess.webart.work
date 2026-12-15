@@ -1,0 +1,27 @@
+<section class="relative h-full min-h-[24rem] w-full overflow-hidden bg-[#2a2118]">
+	<h1 class="sr-only">{{ 'Library' | t }}</h1>
+	<div #host class="absolute inset-0" role="img" [attr.aria-label]="'A Greek marble hall with a door to each of the {count} theory lessons' | t: { count }"></div>
+
+	@if (loading()) {
+		<div class="absolute inset-0 grid place-items-center" role="status" [attr.aria-label]="'Loading' | t">
+			<span class="size-8 animate-spin rounded-full border-[3px] border-white/30 border-t-white motion-reduce:animate-pulse" aria-hidden="true"></span>
+		</div>
+	} @else if (failed()) {
+		<div class="absolute inset-0 grid place-items-center p-4">
+			<div class="ds-card max-w-sm items-start gap-3 p-5">
+				<p>{{ 'Your browser could not show the 3D world. Check that hardware acceleration (WebGL) is on.' | t }}</p>
+				<a class="ds-btn ds-btn-outline" routerLink="/theory">{{ 'Open the Theory page' | t }}</a>
+			</div>
+		</div>
+	} @else {
+		<div class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-2 p-3">
+			<span class="pointer-events-auto flex gap-2">
+				<a class="ds-btn ds-btn-outline bg-card" routerLink="/world">{{ 'Back to the island' | t }}</a>
+				<a class="ds-btn ds-btn-ghost bg-card/80" routerLink="/theory">{{ 'List view' | t }}</a>
+			</span>
+			<p class="max-w-xs rounded-lg bg-card/80 px-2 py-1 text-xs text-mute">
+				{{ 'Walk with the wheel, arrow keys or by dragging up and down. Click a door to open its lesson.' | t }}
+			</p>
+		</div>
+	}
+</section>

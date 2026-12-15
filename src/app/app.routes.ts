@@ -217,6 +217,39 @@ export const routes: Routes = [
 			import('./pages/sign-in/sign-in.component').then((m) => m.SignInComponent),
 	},
 	{
+		// tournaments, classes and friends; asks a guest to sign in itself, so it can be prerendered
+		path: 'online',
+		data: page('/online', 'Online'),
+		loadComponent: () => import('./pages/online/online.component').then((m) => m.OnlineComponent),
+	},
+	{
+		// a 3D island with a giant chessboard; linked from Online, not in the bar
+		path: 'world',
+		data: page('/world', 'World'),
+		loadComponent: () => import('./pages/world/world.component').then((m) => m.WorldComponent),
+	},
+	{
+		// the World's library: a Greek hall with a door to every theory lesson
+		path: 'world/library',
+		data: page('/world/library', 'Library'),
+		loadComponent: () => import('./pages/world-library/world-library.component').then((m) => m.WorldLibraryComponent),
+	},
+	{
+		// a tournament without a class
+		path: 'tournament/create',
+		canActivate: [authGuard],
+		data: page('/tournament/create', 'New tournament'),
+		loadComponent: () =>
+			import('./pages/tournament-form/tournament-form.component').then((m) => m.TournamentFormComponent),
+	},
+	{
+		// the invite link; asks a guest to sign in and comes back here
+		path: 'tournament/:id',
+		data: page('/tournament', 'Tournament'),
+		loadComponent: () =>
+			import('./pages/tournament-join/tournament-join.component').then((m) => m.TournamentJoinComponent),
+	},
+	{
 		path: 'classes',
 		canActivate: [authGuard],
 		data: { ...page('/classes', 'Class'), createPath: '/class/create', emailQr: true },

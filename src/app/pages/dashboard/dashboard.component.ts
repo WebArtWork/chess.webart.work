@@ -7,7 +7,8 @@ import { DailyService, DayState, RecentDay, todayString } from '../../feature/ch
 import { I18nService } from '../../feature/i18n/i18n.service';
 import { TPipe } from '../../feature/i18n/t.pipe';
 import { SOURCE_URL } from '../../feature/legal/legal.const';
-import { DAILY_MINUTES, PlanDay, WEEK_PLAN } from '../../feature/plan/plan.const';
+import { DAILY_MINUTES, nextWeekStart, PlanDay, weekPlan } from '../../feature/plan/plan.const';
+import { environment } from '../../../environments/environment';
 
 interface Progress {
 	days: RecentDay[];
@@ -15,11 +16,6 @@ interface Progress {
 	playedStreak: number;
 	found: number | null;
 }
-
-/** Shown to signed-out visitors, with the same shape as the real numbers. */
-const SAMPLE_STATES: DayState[] = ['won', 'won', 'played', 'won', 'none', 'won', 'won'];
-const SAMPLE_FOUND = 72;
-const SAMPLE_PLAYED_STREAK = 2;
 
 @Component({
 	imports: [IconComponent, RouterLink, TPipe],
@@ -30,13 +26,32 @@ export class DashboardComponent {
 	private readonly _daily = inject(DailyService);
 	private readonly _i18n = inject(I18nService);
 
-	protected readonly week = WEEK_PLAN;
 	protected readonly sourceUrl = SOURCE_URL;
 	protected readonly dailyMinutes = DAILY_MINUTES;
 	protected readonly today = todayString();
 
-	/** 0 = Sunday. Known only in the browser, so prerender never bakes in a weekday. */
-	protected readonly weekday = signal<number | null>(null);
+	/** The current time, known only in the browser, so prerender never bakes in a week or a weekday. */
+	private readonly _now = signal<Date | null>(null);
+	/** 0 = Sunday. */
+	protected readonly weekday = computed(() => this._now()?.getDay() ?? null);
+	/** This week's plan, Monday to Sunday; the topics change every week. */
+	protected readonly week = computed<PlanDay[] | null>(() => {
+		const now = this._now();
+		return now ? weekPlan(now) : null;
+	});
+	/** When the plan changes, e.g. "New tasks on Monday, 21 December (in 6 days)". */
+	protected readonly weekUpdate = computed<string | null>(() => {
+		const now = this._now();
+		if (!now) return null;
+		const next = nextWeekStart(now);
+		const locale = environment.languages.find((item) => item.code === this._i18n.language())?.htmlLang ?? 'en';
+		const date = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(next);
+		const days = Math.max(1, Math.ceil((next.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)));
+		return this._i18n.t('New tasks on {date}, in {count} day|New tasks on {date}, in {count} days', {
+			date,
+			count: days,
+		});
+	});
 	/** Today's daily result, read in the browser; null until it is played. */
 	private readonly _record = signal<DailyRecord | null>(null);
 	protected readonly dailyDone = computed(() => !!this._record());
@@ -51,23 +66,14 @@ export class DashboardComponent {
 
 	protected readonly user = this._auth.user;
 	protected readonly ready = computed(() => this.user() !== undefined);
-	protected readonly isGuest = computed(() => this.user() === null);
 	protected readonly todayPlan = computed<PlanDay | null>(
-		() => this.week.find((day) => day.day === this.weekday()) ?? null,
+		() => this.week()?.find((day) => day.day === this.weekday()) ?? null,
 	);
 
 	protected readonly progress = computed<Progress | null>(() => {
 		if (!this.ready()) return null;
+		// Results live in this browser for everyone, signed in or not, so always show the real ones.
 		const days = this._daily.recent(this.today, 7);
-
-		if (this.isGuest()) {
-			return {
-				days: days.map((day, i) => ({ ...day, state: SAMPLE_STATES[i] })),
-				playedStreak: SAMPLE_PLAYED_STREAK,
-				found: SAMPLE_FOUND,
-			};
-		}
-
 		return {
 			days,
 			playedStreak: this._daily.streaks(this.today).participation,
@@ -77,7 +83,7 @@ export class DashboardComponent {
 
 	constructor() {
 		afterNextRender(() => {
-			this.weekday.set(new Date().getDay());
+			this._now.set(new Date());
 			this._record.set(this._daily.get(this.today));
 			void this._auth.whenReady();
 		});

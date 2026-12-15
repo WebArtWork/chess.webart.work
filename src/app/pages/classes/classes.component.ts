@@ -20,6 +20,10 @@ export class ClassesComponent {
 	protected readonly classes = signal<ClassItem[]>([]);
 	protected readonly loading = signal(true);
 	protected readonly failed = signal(false);
+	/** The class whose Delete was tapped once; a second tap deletes it. */
+	protected readonly confirmDelete = signal<string | null>(null);
+	protected readonly deleting = signal<string | null>(null);
+	protected readonly deleteFailed = signal(false);
 
 	constructor() {
 		void this._load();
@@ -29,9 +33,30 @@ export class ClassesComponent {
 		return shortDays(item, (text) => this._i18n.t(text));
 	}
 
+	protected async remove(item: ClassItem) {
+		if (this.deleting()) return;
+		if (this.confirmDelete() !== item.id) {
+			this.confirmDelete.set(item.id);
+			return;
+		}
+		this.confirmDelete.set(null);
+		this.deleting.set(item.id);
+		this.deleteFailed.set(false);
+		try {
+			await this._classes.remove(item.id);
+			this.classes.update((list) => list.filter((other) => other.id !== item.id));
+		} catch (error) {
+			console.error('Could not delete the class.', error);
+			this.deleteFailed.set(true);
+		} finally {
+			this.deleting.set(null);
+		}
+	}
+
 	private async _load() {
 		try {
-			this.classes.set(await this._classes.list());
+			// tournaments without a class are on the Online page
+			this.classes.set((await this._classes.list()).filter((item) => item.kind === 'class'));
 		} catch (error) {
 			console.error('Could not load the classes.', error);
 			this.failed.set(true);

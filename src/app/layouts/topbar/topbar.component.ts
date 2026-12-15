@@ -14,6 +14,7 @@ import { GamesToolbarService } from '../../feature/chess/games-toolbar.service';
 import { PlayModeService } from '../../feature/chess/play-mode.service';
 import { PositionInputService } from '../../feature/chess/position-input.service';
 import { AuthService } from '../../feature/auth/auth.service';
+import { AvatarService } from '../../feature/account/avatar.service';
 import { TPipe } from '../../feature/i18n/t.pipe';
 import { TheoryToolbarService } from '../../feature/theory/theory-toolbar.service';
 import { ProgressService } from '../../feature/progress/progress.service';
@@ -48,6 +49,7 @@ export class TopbarComponent {
 	protected readonly user = this._auth.user;
 	protected readonly progress = inject(ProgressService);
 	protected readonly sharing = inject(ShareService);
+	protected readonly avatar = inject(AvatarService);
 
 	/** The full-screen editor for the position field; Load sits below it. */
 	protected openEditor() {

@@ -1,0 +1,25 @@
+<section class="relative h-full min-h-[24rem] w-full overflow-hidden bg-[#bfdcf5]">
+	<h1 class="sr-only">{{ 'World' | t }}</h1>
+	<div #host class="absolute inset-0" role="img" [attr.aria-label]="'A 3D island with a giant chessboard in the starting position' | t"></div>
+
+	@if (loading()) {
+		<div class="absolute inset-0 grid place-items-center" role="status" [attr.aria-label]="'Loading' | t">
+			<span class="size-8 animate-spin rounded-full border-[3px] border-line border-t-brand motion-reduce:animate-pulse" aria-hidden="true"></span>
+		</div>
+	} @else if (failed()) {
+		<div class="absolute inset-0 grid place-items-center p-4">
+			<div class="ds-card max-w-sm items-start gap-3 p-5">
+				<p>{{ 'Your browser could not show the 3D world. Check that hardware acceleration (WebGL) is on.' | t }}</p>
+				<a class="ds-btn ds-btn-outline" routerLink="/online">{{ 'Back to Online' | t }}</a>
+			</div>
+		</div>
+	} @else {
+		<div class="pointer-events-none absolute inset-x-0 bottom-0 flex justify-between gap-3 p-3">
+			<span class="pointer-events-auto flex gap-2">
+				<a class="ds-btn ds-btn-outline bg-card" routerLink="/online">{{ 'Back to Online' | t }}</a>
+				<a class="ds-btn ds-btn-primary" routerLink="/world/library">{{ 'Library' | t }}</a>
+			</span>
+			<p class="self-end rounded-lg bg-card/80 px-2 py-1 text-xs text-mute">{{ 'Drag to look around, scroll or pinch to zoom. Tap the temple to enter the library.' | t }}</p>
+		</div>
+	}
+</section>
