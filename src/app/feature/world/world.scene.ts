@@ -7,8 +7,6 @@ export interface TempleLesson {
 	title: string;
 	passed: boolean;
 	accent: number;
-	/** The master whose ideas the lesson follows: a statue of them stands in the room. */
-	master?: string;
 }
 
 export type WalkMode = 'paused' | 'locked' | 'drag' | 'game';
@@ -21,6 +19,10 @@ export interface TablePosition {
 	lastMove: { from: string; to: string } | null;
 	/** Whether the visitor may move now. */
 	interactive: boolean;
+	/** After a missed puzzle: the move that was needed, shown on the board. */
+	hint?: { from: string; to: string } | null;
+	/** A hint: the square of the piece that has to move. */
+	clue?: string | null;
 }
 
 /** A game at a room's table, as the page shows it. */
@@ -61,6 +63,10 @@ export interface WorldScene {
 	setPageSeconds(seconds: number): void;
 	/** The size of the text on the parchment, in canvas pixels. */
 	setFontSize(size: number): void;
+	/** Lights a room's candles over its door: one for the lesson read, a blue one for its puzzles done. */
+	setRoomProgress(slug: string, read: boolean, solved: boolean): void;
+	/** The page's panels over the view, in pixels: the board at a table is framed between them. */
+	setInsets(top: number, bottom: number): void;
 	/** Leaves the game at the table: the keeper goes back and the visitor stands up. */
 	leaveGame(): void;
 	/** Offers the keeper a draw; they accept or decline by the position. */
@@ -87,6 +93,8 @@ interface WorldOptions {
 	onNear(slug: string | null): void;
 	/** E started a talk with a keeper, or ended it (null). */
 	onTalk(slug: string | null): void;
+	/** A lesson's parchment reached its last page: the lesson has been read. */
+	onRead(slug: string): void;
 	/** The visitor stands at a room's chess table, or left it (null). */
 	onTable(slug: string | null): void;
 	/** C at a table: the page asks whether to play a game or solve puzzles. */
@@ -245,12 +253,15 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	}, listener);
 
 	let needsRender = true;
+	/** Set once the table code exists: frames the board again after a resize. */
+	let reframe: (() => void) | null = null;
 	const resize = () => {
 		const { clientWidth: width, clientHeight: height } = host;
 		if (!width || !height) return;
 		renderer.setSize(width, height);
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
+		reframe?.();
 		needsRender = true;
 	};
 	const observer = new ResizeObserver(resize);
@@ -282,6 +293,10 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		marks: Three.Group;
 		selected: string | null;
 		lastMove: [string, string] | null;
+		/** Puzzles: the move that was needed, after a miss. */
+		hint: [string, string] | null;
+		/** Puzzles: the square of the piece to move, when a hint shows it. */
+		clue: string | null;
 		over: TableGameState['reason'] | 'done' | null;
 		draw: TableGameState['draw'];
 		/** The number of half-moves when the keeper last declined a draw. */
@@ -336,16 +351,41 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 				entry.group.add(model);
 			}),
 		);
-		const mark = (square: string, kind: 'last' | 'selected' | 'target') => {
+		const mark = (square: string, kind: MarkKind) => {
 			const spot = pieces.mark(kind);
 			spot.position.copy(squareAt(square, entry));
 			spot.position.y += 0.002;
 			entry.marks.add(spot);
 		};
 		entry.lastMove?.forEach((square) => mark(square, 'last'));
+		entry.hint?.forEach((square) => mark(square, 'hint'));
+		if (entry.clue && entry.clue !== entry.selected) mark(entry.clue, 'clue');
+		// coordinates, as on a printed board: files along the visitor's nearest rank, ranks down their left file
+		const { side } = entry.spot;
+		for (let index = 0; index < 8; index++) {
+			const file = String.fromCharCode(97 + (entry.color === 'w' ? index : 7 - index));
+			const rank = String(entry.color === 'w' ? index + 1 : 8 - index);
+			const near = file + (entry.color === 'w' ? '1' : '8');
+			const left = (entry.color === 'w' ? 'a' : 'h') + rank;
+			const corner = SQUARE * 0.33;
+			// the letter in the bottom right corner of its square, the number in the top left
+			const letter = pieces.label(file, isDark(near));
+			letter.position.copy(squareAt(near, entry)).add(new THREE.Vector3(-side * corner, 0.003, side * corner));
+			// flat on the board, its top towards the keeper, so it reads the right way up from the chair
+			letter.rotation.order = 'YXZ';
+			letter.rotation.set(-Math.PI / 2, -side * Math.PI / 2, 0);
+			entry.marks.add(letter);
+			const number = pieces.label(rank, isDark(left));
+			number.position.copy(squareAt(left, entry)).add(new THREE.Vector3(side * corner, 0.003, -side * corner));
+			number.rotation.order = 'YXZ';
+			number.rotation.set(-Math.PI / 2, -side * Math.PI / 2, 0);
+			entry.marks.add(number);
+		}
 		if (entry.selected) {
 			mark(entry.selected, 'selected');
-			for (const move of entry.chess.moves({ square: entry.selected as import('chess.js').Square, verbose: true })) mark(move.to, 'target');
+			// an empty square gets a dot; a piece that can be taken gets a ring around it, as on chess.com
+			for (const move of entry.chess.moves({ square: entry.selected as import('chess.js').Square, verbose: true }))
+				mark(move.to, entry.chess.get(move.to) ? 'capture' : 'target');
 		}
 	};
 
@@ -487,24 +527,80 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		const group = new THREE.Group();
 		const marks = new THREE.Group();
 		scene.add(group, marks);
-		game = { slug, chess: new Chess(), color: Math.random() < 0.5 ? 'w' : 'b', spot, group, marks, selected: null, lastMove: null, over: null, draw: 'none', declinedAt: null, standing, round: ++rounds, kind, interactive: false };
+		game = { slug, chess: new Chess(), color: Math.random() < 0.5 ? 'w' : 'b', spot, group, marks, selected: null, lastMove: null, hint: null, clue: null, over: null, draw: 'none', declinedAt: null, standing, round: ++rounds, kind, interactive: false };
 		// puzzles start on an empty board until the page sends the first position
 		if (kind === 'puzzle') game.chess.clear();
 		// the keeper walks round to the far side of the table
 		temple.sendKeeper(slug, spot.x + spot.side * 0.95, spot.z);
-		// the visitor sits on the near side and looks down at the board
-		// at an angle rather than straight down, so the pieces show their profiles: the cross, the crown
-		const seat = new THREE.Vector3(spot.x - spot.side * 0.95, BOARD_Y + 1.05, spot.z);
-		// a camera, not a plain object: lookAt points a camera's -z at the target, as the view needs
-		const look = new THREE.PerspectiveCamera();
-		look.position.copy(seat);
-		// aimed a little short of the centre, so the near ranks stay above the card at the bottom
-		look.lookAt(spot.x - spot.side * 0.12, BOARD_Y, spot.z);
+		// the visitor sits on the near side and looks down at the board, framed between the page's panels
+		framed = spot;
+		applyView();
+		const seat = seatView(spot);
 		drawBoard();
 		report();
-		moveCamera(seat, look.quaternion.clone(), 1.3, () => {
+		moveCamera(seat.position, seat.rotation, 1.3, () => {
 			if (kind === 'game') void keeperMoves();
 		});
+	};
+
+	// ---------- framing the board between the page's panels (the header above, the card below)
+	let insets = { top: 0, bottom: 0 };
+	let framed: TableSpot | null = null;
+	/** The free part of the view, between the panels, never less than a third of it. */
+	const freeInsets = (height: number) => {
+		const room = Math.max(0, height * 0.66 - 1);
+		const top = Math.min(insets.top, room / 2);
+		return { top, bottom: Math.min(insets.bottom, room - top) };
+	};
+	/**
+	 * While seated, the view is the lower part of a taller one: its centre lands in the middle of the
+	 * free space, and the board, sized to that space, is not covered by the header or the card.
+	 */
+	const applyView = () => {
+		const { clientWidth: width, clientHeight: height } = host;
+		if (!width || !height) return;
+		if (framed) {
+			const { top, bottom } = freeInsets(height);
+			const full = height + top + bottom;
+			camera.aspect = width / full;
+			camera.setViewOffset(width, full, 0, bottom, width, height);
+		} else {
+			camera.clearViewOffset();
+			camera.aspect = width / height;
+		}
+		camera.updateProjectionMatrix();
+	};
+	/** Where to sit: at an angle, so the pieces show their profiles, and far enough to see the whole board. */
+	const seatView = (spot: TableSpot) => {
+		const { clientWidth: width, clientHeight: height } = host;
+		const { top, bottom } = freeInsets(height || 1);
+		const full = (height || 1) + top + bottom;
+		const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+		// the board with its frame and the tall pieces, as a ball to fit in the free space
+		const reach = 0.8;
+		const free = ((height || 1) - top - bottom) / full;
+		const distance = Math.max(1.3, reach / (tan * free), reach / (tan * ((width || 1) / full)));
+		const target = new THREE.Vector3(spot.x, BOARD_Y + 0.06, spot.z);
+		const position = target.clone().addScaledVector(new THREE.Vector3(-spot.side * 0.62, 0.785, 0).normalize(), distance);
+		// a camera, not a plain object: lookAt points a camera's -z at the target, as the view needs
+		const look = new THREE.PerspectiveCamera();
+		look.position.copy(position);
+		look.lookAt(target);
+		return { position, rotation: look.quaternion.clone() };
+	};
+	reframe = () => {
+		applyView();
+		// seated and still: move to the new seat at once; a sit-down in progress ends where it is told
+		// (leaveGame sets round to -1: standing up is not turned back into sitting down)
+		if (!framed || !game || game.round === -1) return;
+		const seat = seatView(framed);
+		if (tween) {
+			tween.toPosition = seat.position;
+			tween.toRotation = seat.rotation;
+		} else {
+			camera.position.copy(seat.position);
+			camera.quaternion.copy(seat.rotation);
+		}
 	};
 
 	const showPosition = async (position: TablePosition) => {
@@ -514,6 +610,8 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		game.chess = new Chess(position.fen);
 		game.color = position.color;
 		game.lastMove = position.lastMove ? [position.lastMove.from, position.lastMove.to] : null;
+		game.hint = position.hint ? [position.hint.from, position.hint.to] : null;
+		game.clue = position.clue ?? null;
 		game.interactive = position.interactive;
 		game.selected = null;
 		drawBoard();
@@ -534,6 +632,8 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		moveCamera(entry.standing.position, rotation, 0.9, () => {
 			scene.remove(entry.group, entry.marks);
 			camera.rotation.copy(entry.standing.rotation);
+			framed = null;
+			applyView();
 			game = null;
 			options.onGame(null);
 			setMode('paused');
@@ -595,7 +695,13 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		write: (slug, text) => temple.write(slug, text),
 		setPageSeconds: (seconds) => (temple.pageSeconds = seconds),
 		setFontSize: (size) => temple.setFontSize(size),
+		setRoomProgress: (slug, read, solved) => temple.setRoomProgress(slug, read, solved),
 		leaveGame,
+		setInsets(top, bottom) {
+			if (insets.top === top && insets.bottom === bottom) return;
+			insets = { top, bottom };
+			reframe?.();
+		},
 		offerDraw: () => void offerDraw(),
 		startGame: (slug) => void startGame(slug, 'game'),
 		startPuzzles: (slug) => void startGame(slug, 'puzzle'),
@@ -698,18 +804,7 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 	const bowl = new THREE.CylinderGeometry(0.25, 0.1, 0.17, 16);
 	const ember = new THREE.ConeGeometry(0.12, 0.36, 8);
 	const urn = new THREE.LatheGeometry([[0, 0], [0.14, 0], [0.14, 0.05], [0.24, 0.32], [0.17, 0.47], [0.1, 0.51], [0.1, 0.59], [0.15, 0.6], [0.15, 0.65]].map(([r, y]) => new THREE.Vector2(r, y)), 24);
-	// a robed marble figure: a stylised statue, not a portrait of anyone
-	const robe = new THREE.LatheGeometry(
-		[[0, 0], [0.42, 0], [0.4, 0.15], [0.33, 0.8], [0.27, 1.25], [0.3, 1.55], [0.27, 1.68], [0.12, 1.76], [0.09, 1.84], [0, 1.84]].map(([r, y]) => new THREE.Vector2(r, y)),
-		32,
-	);
-	const head = new THREE.SphereGeometry(0.17, 24, 16);
-	const arm = new THREE.CylinderGeometry(0.065, 0.075, 0.72, 12);
-	const king = new THREE.LatheGeometry(
-		[[0, 0], [0.09, 0], [0.09, 0.03], [0.05, 0.06], [0.035, 0.2], [0.07, 0.23], [0.05, 0.26], [0.06, 0.3], [0, 0.31]].map(([r, y]) => new THREE.Vector2(r, y)),
-		16,
-	);
-	for (const shape of [gable, bowl, ember, urn, robe, head, arm, king]) resources.add(shape);
+	for (const shape of [gable, bowl, ember, urn]) resources.add(shape);
 
 	// the keeper of each room: a robed sage who breathes, sways, turns to the visitor and talks
 	const chiton = new THREE.LatheGeometry(
@@ -744,6 +839,7 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 		entry.map.dispose();
 		resources.delete(entry.map);
 		entry.map = map;
+		if (entry.page === entry.pages.length - 1) options.onRead(entry.slug);
 	};
 	const keeper = (slug: string, accent: Three.Material, x: number, z: number, yaw: number) => {
 		const root = new THREE.Group();
@@ -779,26 +875,51 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 		walls.push({ x, z, width: 0.7, depth: 0.7 });
 		keepers.push({ slug, root, body, neck, left, right, x, z, yaw, facing: yaw, phase: keepers.length * 1.7, home: { x, z }, goal: null });
 	};
-	const statue = (name: string, x: number, z: number, yaw: number) => {
-		const figure = new THREE.Group();
-		figure.position.set(x, 0, z);
-		figure.rotation.y = yaw;
-		scene.add(figure);
-		box(shadowStone, 0, 0.1, 0, 1.3, 0.2, 1.3, figure);
-		box(marble, 0, 0.55, 0, 1.05, 0.7, 1.05, figure);
-		box(ivory, 0, 0.95, 0, 1.15, 0.1, 1.15, figure);
-		mesh(robe, marble, 0, 1.0, 0, figure);
-		mesh(head, marble, 0, 3.0, 0, figure);
-		// one arm hangs down, the other holds a king out towards the visitor
-		const down = mesh(arm, marble, -0.33, 2.2, 0, figure);
-		down.rotation.z = -0.12;
-		const out = mesh(arm, marble, 0.3, 2.3, 0.25, figure);
-		out.rotation.x = Math.PI / 2.6;
-		mesh(king, gold, 0.3, 2.42, 0.6, figure);
-		// the name on the pedestal, facing the visitor
-		const plate = mesh(plane, material(0xffffff, texture(plaqueCanvas(name, false))), 0, 0.58, 0.531, figure);
-		plate.scale.set(0.98, 0.98 * 0.28, 1);
-		walls.push({ x, z, width: 1.3, depth: 1.3 });
+	// ---------- the candles over the doors
+	const LEDGE = 3.18;
+	const wax = new THREE.CylinderGeometry(0.05, 0.055, 0.3, 14);
+	const dish = new THREE.CylinderGeometry(0.11, 0.08, 0.04, 16);
+	const wick = new THREE.CylinderGeometry(0.006, 0.006, 0.05, 6);
+	const tongue = new THREE.SphereGeometry(0.045, 12, 10);
+	tongue.scale(1, 2.2, 1);
+	const halo = (inner: string, outer: string) => {
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = 64;
+		const context = canvas.getContext('2d')!;
+		const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+		gradient.addColorStop(0, inner);
+		gradient.addColorStop(0.35, outer);
+		gradient.addColorStop(1, 'rgba(0,0,0,0)');
+		context.fillStyle = gradient;
+		context.fillRect(0, 0, 64, 64);
+		const map = new THREE.CanvasTexture(canvas);
+		resources.add(map);
+		const result = new THREE.SpriteMaterial({ map, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+		resources.add(result);
+		return result;
+	};
+	const fires = {
+		warm: { flame: new THREE.MeshBasicMaterial({ color: 0xffc35a }), glow: halo('rgba(255,236,170,1)', 'rgba(255,150,40,0.45)') },
+		blue: { flame: new THREE.MeshBasicMaterial({ color: 0x6cc8ff }), glow: halo('rgba(225,245,255,1)', 'rgba(60,140,255,0.5)') },
+	};
+	const candleWax = material(0xf1e4c8);
+	const soot = material(0x2a2018);
+	for (const item of [wax, dish, wick, tongue, fires.warm.flame, fires.blue.flame]) resources.add(item);
+	const candles = new Map<string, { read: Candle; solved: Candle }>();
+	const candle = (x: number, z: number, fire: keyof typeof fires): Candle => {
+		mesh(dish, gold, x, LEDGE + 0.02, z);
+		mesh(wax, candleWax, x, LEDGE + 0.19, z);
+		mesh(wick, soot, x, LEDGE + 0.36, z);
+		// the flame and its glow are hidden until the candle is lit
+		const lit = new THREE.Group();
+		lit.position.set(x, LEDGE + 0.43, z);
+		lit.visible = false;
+		const tip = mesh(tongue, fires[fire].flame, 0, 0, 0, lit);
+		const glow = new THREE.Sprite(fires[fire].glow);
+		glow.scale.set(0.55, 0.55, 1);
+		lit.add(glow);
+		scene.add(lit);
+		return { lit, tip, glow, phase: Math.random() * 10 };
 	};
 
 	const column = (x: number, z: number) => {
@@ -873,6 +994,12 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 			box(marble, x - side * 0.16, 3.07, z, 0.47, 0.22, 2.94);
 			mesh(gable, marble, x - side * 0.2, 3.92, z).rotation.y = yaw;
 			plaque(lesson.title, lesson.passed, x - side * 0.205, 3.55, z, yaw);
+			// two candles on the lintel, either side of the name: the lesson read, and its puzzles solved
+			const ledgeX = x - side * 0.3;
+			candles.set(lesson.slug, {
+				read: candle(ledgeX, z - side * 1.48, 'warm'),
+				solved: candle(ledgeX, z + side * 1.48, 'blue'),
+			});
 			panel(friezeMaterial, x - side * 0.163, 4.57, z, BAY, 0.36, yaw);
 			column(x - side * 0.54, z + BAY / 2 - 0.45);
 			const torchX = x - side * 0.38;
@@ -916,8 +1043,6 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 				mesh(urn, red, urnX, 0.48, z + offset);
 				walls.push({ x: urnX, z: z + offset, width: 0.68, depth: 0.68 });
 			}
-			// the master of this lesson, beside the table, turned to face the door
-			if (lesson.master) statue(lesson.master, centerX + side * 1.9, z - 2.1, -side * Math.PI / 2);
 			// the keeper waits on the other side of the table, facing the door
 			keeper(lesson.slug, accent, centerX - side * 0.4, z + 1.9, -side * Math.PI / 2);
 		}
@@ -973,6 +1098,8 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 			scroll.mesh.scale.set(3.7, 2.5, 1);
 			scroll.mesh.position.y = 2.35;
 			written = { slug, map, text, pages, page: 0, since: clock };
+			// a lesson that fits on one page is read as soon as it is written
+			if (pages.length === 1) options.onRead(slug);
 		},
 		/** The table the visitor stands close enough to, if any. */
 		tableNear(x: number, z: number) {
@@ -988,6 +1115,12 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 			if (item) item.goal = x === null ? { ...item.home, home: true } : { x, z: z ?? item.z, home: false };
 		},
 		/** The keeper the visitor stands close enough to talk to, if any. */
+		setRoomProgress(slug: string, read: boolean, solved: boolean) {
+			const pair = candles.get(slug);
+			if (!pair) return;
+			pair.read.lit.visible = read;
+			pair.solved.lit.visible = solved;
+		},
 		keeperNear(x: number, z: number) {
 			let best: Keeper | null = null;
 			let bestDistance = TALK_DISTANCE;
@@ -1007,6 +1140,16 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 				written.page++;
 				written.since = seconds;
 				showPage(written);
+			}
+			// lit candles flicker
+			for (const pair of candles.values()) {
+				for (const item of [pair.read, pair.solved]) {
+					if (!item.lit.visible) continue;
+					const t = seconds * 9 + item.phase;
+					item.tip.scale.set(1 + Math.sin(t * 1.3) * 0.08, 1 + Math.sin(t) * 0.14 + Math.sin(t * 2.7) * 0.06, 1);
+					const glow = 0.55 + Math.sin(t * 0.8) * 0.04;
+					item.glow.scale.set(glow, glow, 1);
+				}
 			}
 			for (const item of keepers) {
 				const distance = Math.hypot(item.x - visitor.x, item.z - visitor.z);
@@ -1073,6 +1216,22 @@ interface Keeper {
 	home: { x: number; z: number };
 	/** Where the keeper is walking to, if anywhere. */
 	goal: { x: number; z: number; home: boolean } | null;
+}
+
+/** The marks on a table board: the last move, the picked piece, its free squares and its captures. */
+type MarkKind = 'last' | 'selected' | 'target' | 'capture' | 'hint' | 'clue';
+
+/** a1 is a dark square. */
+function isDark(square: string): boolean {
+	return (square.charCodeAt(0) - 97 + Number(square[1]) - 1) % 2 === 0;
+}
+
+/** A candle over a door: its flame and glow show while it is lit. */
+interface Candle {
+	lit: Three.Group;
+	tip: Three.Mesh;
+	glow: Three.Sprite;
+	phase: number;
 }
 
 /** A room's chess table: the board's centre and which way the room opens. */
@@ -1165,13 +1324,21 @@ function pieceFactory(THREE: ThreeModule) {
 	};
 	const disc = new THREE.CircleGeometry(SQUARE * 0.18, 20);
 	const square = new THREE.PlaneGeometry(SQUARE, SQUARE);
+	// a ring at the edge of the square, round the piece standing on it
+	const ring = new THREE.RingGeometry(SQUARE * 0.38, SQUARE * 0.49, 32);
 	const markColours = {
 		last: new THREE.MeshBasicMaterial({ color: 0xd6b94a, transparent: true, opacity: 0.45 }),
 		selected: new THREE.MeshBasicMaterial({ color: 0x6fae57, transparent: true, opacity: 0.6 }),
 		target: new THREE.MeshBasicMaterial({ color: 0x2f5a25, transparent: true, opacity: 0.55 }),
+		hint: new THREE.MeshBasicMaterial({ color: 0x3f8fd8, transparent: true, opacity: 0.6 }),
+		clue: new THREE.MeshBasicMaterial({ color: 0xf0a030, transparent: true, opacity: 0.85 }),
+		capture: new THREE.MeshBasicMaterial({ color: 0x2f5a25, transparent: true, opacity: 0.6 }),
 	};
 	const gold = new THREE.MeshStandardMaterial({ color: 0xd1a740, roughness: 0.3, metalness: 0.6 });
-	resources.push(colours.w, colours.b, gold, disc, square, ...Object.values(markColours));
+	const labelShape = new THREE.PlaneGeometry(SQUARE * 0.3, SQUARE * 0.3);
+	const labels = new Map<string, Three.MeshBasicMaterial>();
+	const textures: Three.Texture[] = [];
+	resources.push(colours.w, colours.b, gold, disc, square, ring, labelShape, ...Object.values(markColours));
 	return {
 		make(type: string, color: 'w' | 'b') {
 			const group = new THREE.Group();
@@ -1180,13 +1347,38 @@ function pieceFactory(THREE: ThreeModule) {
 			if (type === 'b') group.add(new THREE.Mesh(slit, colours[color === 'w' ? 'b' : 'w']));
 			return group;
 		},
-		mark(kind: 'last' | 'selected' | 'target') {
-			const result = new THREE.Mesh(kind === 'target' ? disc : square, markColours[kind]);
+		/** A coordinate, a letter or a number, in the colour of the other squares so it shows. */
+		label(text: string, onDark: boolean) {
+			const key = `${text}${onDark ? 'd' : 'l'}`;
+			let surface = labels.get(key);
+			if (!surface) {
+				const canvas = document.createElement('canvas');
+				canvas.width = canvas.height = 64;
+				const context = canvas.getContext('2d')!;
+				context.fillStyle = onDark ? '#e7cca2' : '#634630';
+				context.font = 'bold 48px sans-serif';
+				context.textAlign = 'center';
+				context.textBaseline = 'middle';
+				context.fillText(text, 32, 34);
+				const map = new THREE.CanvasTexture(canvas);
+				map.colorSpace = THREE.SRGBColorSpace;
+				surface = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false });
+				labels.set(key, surface);
+				resources.push(surface);
+				textures.push(map);
+			}
+			return new THREE.Mesh(labelShape, surface);
+		},
+		mark(kind: MarkKind) {
+			// the hinted piece gets an orange ring, so the piece itself stays in view
+			const shape = kind === 'target' ? disc : kind === 'capture' || kind === 'clue' ? ring : square;
+			const result = new THREE.Mesh(shape, markColours[kind]);
 			result.rotation.x = -Math.PI / 2;
 			return result;
 		},
 		dispose() {
 			resources.forEach((resource) => resource.dispose());
+			textures.forEach((map) => map.dispose());
 		},
 	};
 }

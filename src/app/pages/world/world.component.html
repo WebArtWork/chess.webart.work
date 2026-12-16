@@ -1,10 +1,39 @@
 <section class="relative h-full min-h-[24rem] w-full overflow-hidden bg-[#30241e] text-[#f5e8cf]">
 	<div #host class="absolute inset-0" role="group" [attr.aria-label]="'Greek temple with {count} theory rooms' | t: { count }"></div>
 
-	<header class="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-4 bg-linear-to-b from-[#1c130e]/95 via-[#231914]/65 to-transparent p-4 pb-12 sm:p-6 sm:pb-14">
+	<header #header class="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-4 bg-linear-to-b from-[#1c130e]/95 via-[#231914]/65 to-transparent p-4 pb-12 sm:p-6 sm:pb-14">
 		<div>
 			<h1 class="font-serif! text-2xl! tracking-wide text-[#f5e8cf]! sm:text-3xl!">{{ 'Temple of chess' | t }}</h1>
 			<p class="mt-1 text-xs text-[#dfbe8d]">{{ '{count} theory rooms' | t: { count } }}</p>
+			<!-- the visitor's way through the temple: rooms done and the rank from solved puzzles -->
+			<div class="mt-3 flex w-60 flex-col gap-2 rounded-lg border border-[#ac8659]/50 bg-[#271b15]/80 px-3 py-2 text-xs" [class.hidden]="seated()">
+				<div>
+					<div class="flex items-baseline justify-between gap-2">
+						<span class="font-semibold text-[#f3d5a0]">{{ 'Rank: {name}' | t: { name: rank().name | t } }}</span>
+						<span class="text-[#dec9ab]">{{ 'level {level}' | t: { level: rank().level } }}</span>
+					</div>
+					<div class="mt-1 h-1.5 overflow-hidden rounded-full bg-[#51382b]" role="progressbar" [attr.aria-label]="'Way to the next rank' | t" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="rank().share * 100">
+						<div class="h-full rounded-full bg-[#e7c795]" [style.width.%]="rank().share * 100"></div>
+					</div>
+					<p class="mt-1 text-[#dec9ab]">
+						@if (rank().next; as next) {
+							{{ '{count} puzzles to {rank}' | t: { count: rank().left, rank: next | t } }}
+						} @else {
+							{{ 'The highest rank' | t }}
+						}
+					</p>
+				</div>
+				<div>
+					<div class="flex items-baseline justify-between gap-2">
+						<span class="font-semibold text-[#f3d5a0]">{{ 'Temple progress' | t }}</span>
+						<span class="text-[#dec9ab]">{{ templePercent() }}%</span>
+					</div>
+					<div class="mt-1 h-1.5 overflow-hidden rounded-full bg-[#51382b]" role="progressbar" [attr.aria-label]="'Temple progress' | t" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="templePercent()">
+						<div class="h-full rounded-full bg-[#8fbf6a]" [style.width.%]="templePercent()"></div>
+					</div>
+					<p class="mt-1 text-[#dec9ab]">{{ 'Read each lesson to the end and solve {count} puzzles in its room' | t: { count: roomPuzzles } }}</p>
+				</div>
+			</div>
 		</div>
 		@if (mode() !== 'locked') {
 			<nav class="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
@@ -50,6 +79,12 @@
 		</div>
 	}
 
+	@if (rankUp(); as name) {
+		<div class="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center p-4" role="status">
+			<p class="rounded-xl border border-[#e7c795] bg-[#271b15]/95 px-5 py-3 font-serif text-xl text-[#f3d5a0] shadow-2xl">{{ 'New rank: {name}!' | t: { name: name | t } }}</p>
+		</div>
+	}
+
 	@if (sitCard(); as card) {
 		<!-- C at a table: a game with the room's master or keeper, or the puzzles of the room's topic -->
 		<div class="absolute inset-0 z-20 grid place-items-center bg-[#1c130e]/55 p-4" (click)="sitAt.set(null)">
@@ -65,8 +100,9 @@
 					<button type="button" class="rounded-md bg-[#e7c795] px-4 py-2.5 text-left text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7c795]" (click)="sit('game')">
 						{{ 'Play a game with {name}' | t: { name: (card.inspiredBy ?? 'Keeper of the room') | t } }}
 					</button>
-					<button type="button" class="rounded-md border border-[#ac8659]/70 px-4 py-2.5 text-left text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b]" (click)="sit('puzzles')">
+					<button type="button" class="flex flex-col rounded-md border border-[#ac8659]/70 px-4 py-2.5 text-left text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b]" (click)="sit('puzzles')">
 						{{ 'Solve puzzles on this topic' | t }}
+						<span class="text-xs font-normal text-[#dec9ab]">{{ 'Solved in this room: {solved} of {count}' | t: { solved: roomProgress()?.solved ?? 0, count: roomPuzzles } }}</span>
 					</button>
 				</div>
 			</section>
@@ -89,7 +125,7 @@
 			<span class="pointer-events-none absolute top-1/2 left-1/2 size-1.5 -translate-1/2 rounded-full bg-[#f5e8cf] ring-1 ring-[#30241e]/60" aria-hidden="true"></span>
 		}
 		<div class="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-4 sm:p-6">
-			<div class="flex max-w-full flex-col items-center gap-2 rounded-xl border border-[#ac8659]/70 bg-[#271b15]/95 px-4 py-3 text-center shadow-lg">
+			<div #card class="flex max-w-full flex-col items-center gap-2 rounded-xl border border-[#ac8659]/70 bg-[#271b15]/95 px-4 py-3 text-center shadow-lg">
 				@if (puzzles(); as set) {
 					<p class="font-serif text-lg leading-tight">{{ 'Puzzles: {topic}' | t: { topic: set.title | t } }}</p>
 					<p class="text-sm font-semibold text-[#f3d5a0]" aria-live="polite">
@@ -104,7 +140,11 @@
 								{{ 'Solved!' | t }}
 							}
 							@case ('missed') {
-								{{ (set.answer ? 'Not this time. The move was {move}' : 'Not this time') | t: { move: set.answer ?? '' } }}
+								@if (set.answer && set.answerPiece) {
+									{{ 'Not this time. The move was {move}: {piece} from {from} to {to}, shown in blue' | t: { move: set.answer, piece: set.answerPiece | t, from: set.answerFrom ?? '', to: set.answerTo ?? '' } }}
+								} @else {
+									{{ (set.answer ? 'Not this time. The move was {move}' : 'Not this time') | t: { move: set.answer ?? '' } }}
+								}
 							}
 							@case ('failed') {
 								{{ 'Could not load the puzzles' | t }}
@@ -112,10 +152,36 @@
 							@default never;
 						}
 					</p>
-					@if (set.pool.length) {
-						<p class="text-xs text-[#dec9ab]">{{ 'Solved {solved} · puzzle {number} of {count}' | t: { solved: set.solved, number: set.index + 1, count: set.pool.length } }}</p>
+					@if (set.state === 'solving' && set.clues && clue(); as hint) {
+						<div class="flex max-w-80 flex-col gap-1 rounded-md border border-[#f0a030]/60 bg-[#3a2a20] px-3 py-2 text-left text-xs text-[#f5e8cf]" aria-live="polite">
+							<p>
+								<span class="font-semibold text-[#f0b860]">{{ 'Idea:' | t }}</span>
+								@for (idea of hint.ideas; track idea; let last = $last) {
+									{{ idea | t }}{{ last ? '' : ' · ' }}
+								}
+							</p>
+							@if (set.clues > 1) {
+								<p>
+									<span class="font-semibold text-[#f0b860]">{{ 'Piece:' | t }}</span>
+									{{ '{piece} on {square}, ringed in orange' | t: { piece: hint.piece | t, square: hint.from } }}
+								</p>
+							}
+						</div>
 					}
+					<!-- one line: this room's count, and where the visitor is in the topic's puzzles -->
+					<p class="text-xs text-[#dec9ab]">
+						{{ 'In this room: {solved} of {count} · puzzle {number} of {total}' | t: { solved: roomProgress()?.solved ?? 0, count: roomPuzzles, number: set.index + 1, total: set.pool.length } }}
+					</p>
 					<div class="flex flex-wrap justify-center gap-2">
+						@if (set.state === 'solving') {
+							<button type="button" class="pointer-events-auto rounded-md border border-[#f0a030]/70 px-4 py-2 text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b] disabled:cursor-not-allowed disabled:opacity-50" [disabled]="set.clues >= 2" (click)="takeHint()">
+								{{ 'Hint ({used} of {count})' | t: { used: set.clues, count: 2 } }}
+							</button>
+							<!-- skipping moves on without a miss: the puzzle is neither solved nor failed -->
+							<button type="button" class="pointer-events-auto rounded-md border border-[#ac8659]/70 px-4 py-2 text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b]" (click)="nextPuzzle()">
+								{{ 'Skip puzzle' | t }}
+							</button>
+						}
 						@if (set.state === 'solved' || set.state === 'missed') {
 							<button type="button" class="pointer-events-auto rounded-md bg-[#e7c795] px-4 py-2 text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8]" (click)="nextPuzzle()">
 								{{ 'Next puzzle' | t }}
@@ -172,6 +238,16 @@
 					<p class="text-xs text-[#dec9ab]">{{ 'Esc also leaves the table' | t }}</p>
 				} @else if (room(); as lesson) {
 					<p class="font-serif text-lg leading-tight">{{ lesson.title | t }}</p>
+					@if (roomProgress(); as done) {
+						<div class="flex w-full max-w-72 items-center gap-2 text-xs text-[#dec9ab]">
+							<span>{{ (done.read ? 'Lesson read' : 'Lesson not read yet') | t }}</span>
+							<span aria-hidden="true">·</span>
+							<span>{{ 'Puzzles {solved} of {count}' | t: { solved: done.solved > roomPuzzles ? roomPuzzles : done.solved, count: roomPuzzles } }}</span>
+							<div class="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-[#51382b]" aria-hidden="true">
+								<div class="h-full rounded-full bg-[#8fbf6a]" [style.width.%]="roomPercent(lesson.slug)"></div>
+							</div>
+						</div>
+					}
 					@if (mode() === 'paused') {
 						<a class="pointer-events-auto text-sm text-[#f3d5a0]! underline!" [routerLink]="['/theory', lesson.slug]">{{ 'Open theory lesson' | t }}</a>
 					} @else if (table()) {
