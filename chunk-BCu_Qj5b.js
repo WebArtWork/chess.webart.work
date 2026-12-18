@@ -1,0 +1,1 @@
+import{T as k}from"./chunk-BxWpmrU6.js";k(`firebase`,`13.4.0`,`app`);
