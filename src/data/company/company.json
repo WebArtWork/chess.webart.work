@@ -365,6 +365,35 @@
 			"description": "Chess training is free software under the GPL-3.0. See its source code and the projects it builds on, such as Stockfish and Chessground.",
 			"image": "/seo/licenses.jpg"
 		},
+		"/online": {
+			"title": "Play chess online with friends and classes",
+			"description": "Join tournaments in your chess classes, see when the next one starts and add friends by their nick.",
+			"image": "/seo/class.jpg"
+		},
+		"/tournament/create": {
+			"title": "Create a chess tournament with friends",
+			"description": "Start a chess tournament without a class: pick the clock, invite friends by nick or share the link.",
+			"image": "/seo/class-create.jpg",
+			"robots": "noindex, nofollow"
+		},
+		"/tournament": {
+			"title": "Join a chess tournament",
+			"description": "You are invited to a chess tournament. Sign in and join with one tap.",
+			"image": "/seo/lesson.jpg",
+			"robots": "noindex, nofollow"
+		},
+		"/world/library": {
+			"title": "Chess library in 3D",
+			"description": "A Greek marble hall with a door to every chess theory lesson.",
+			"image": "/seo/theory.jpg",
+			"robots": "noindex, nofollow"
+		},
+		"/world": {
+			"title": "Chess world in 3D",
+			"description": "Walk around a small 3D island with a giant chessboard and Staunton pieces in the starting position.",
+			"image": "/seo/game.jpg",
+			"robots": "noindex, nofollow"
+		},
 		"/classes": {
 			"title": "Your chess classes and lesson schedule",
 			"description": "Find the chess classes you lead or attend. Check upcoming lessons, manage your groups and continue learning chess together.",

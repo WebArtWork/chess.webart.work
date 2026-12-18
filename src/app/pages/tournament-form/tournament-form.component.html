@@ -1,0 +1,85 @@
+<form class="mx-auto flex w-full max-w-xl flex-col gap-5 px-4 pb-8 pt-4 sm:px-6" novalidate (submit)="submit($event)">
+	<div>
+		<h1 class="text-xl font-semibold tracking-tight">{{ 'New tournament' | t }}</h1>
+		<p class="mt-0.5 text-sm text-mute">{{ 'A tournament without a class: invite friends or share the link.' | t }}</p>
+	</div>
+
+	<div>
+		<label class="ds-label" for="tournament-title">{{ 'Name' | t }}</label>
+		<input
+			id="tournament-title"
+			class="ds-input"
+			type="text"
+			autocomplete="off"
+			maxlength="200"
+			[value]="title()"
+			[attr.placeholder]="'e.g. Friday blitz' | t"
+			[attr.aria-invalid]="submitted() && !title().trim() ? 'true' : null"
+			[attr.aria-describedby]="submitted() && !title().trim() ? 'tournament-title-error' : null"
+			(input)="title.set(value($event))"
+		/>
+		@if (submitted() && !title().trim()) {
+			<p id="tournament-title-error" class="mt-1 text-sm text-danger" role="alert">{{ 'Give the tournament a name.' | t }}</p>
+		}
+	</div>
+
+	<div>
+		<label class="ds-label" for="tournament-clock">{{ 'Game clock' | t }}</label>
+		<select id="tournament-clock" class="ds-select" (change)="timeControl.set(value($event))">
+			@for (group of timeControls; track group.group) {
+				<optgroup [label]="group.group | t">
+					@for (option of group.options; track option) {
+						<option [value]="option" [selected]="timeControl() === option">{{ option }}</option>
+					}
+				</optgroup>
+			}
+		</select>
+	</div>
+
+	<fieldset class="flex flex-col gap-2">
+		<legend class="ds-label">{{ 'Invite friends' | t }}</legend>
+		@if (friends(); as list) {
+			@if (list.length) {
+				<ul class="flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-card">
+					@for (friend of list; track friend.uid) {
+						<li>
+							<label class="flex min-h-11 cursor-pointer items-center gap-3 px-4 py-2">
+								<input type="checkbox" class="size-5 accent-brand" [checked]="picked().includes(friend.uid)" (change)="toggle(friend.uid)" />
+								<span class="min-w-0">
+									<span class="block font-medium [overflow-wrap:anywhere]">{{ friend.name || '@' + friend.nick }}</span>
+									@if (friend.name) {
+										<span class="block text-sm text-mute">&#64;{{ friend.nick }}</span>
+									}
+								</span>
+							</label>
+						</li>
+					}
+				</ul>
+			} @else {
+				<p class="text-sm text-mute">
+					{{ 'No friends yet. Add them by nick on the Online page, or just share the link.' | t }}
+					<a routerLink="/online">{{ 'Online' | t }}</a>
+				</p>
+			}
+		} @else {
+			<div class="h-24 animate-pulse rounded-xl bg-soft" role="status" [attr.aria-label]="'Loading' | t"></div>
+		}
+	</fieldset>
+
+	<label class="flex min-h-11 items-start gap-3">
+		<input type="checkbox" class="mt-0.5 size-5 accent-brand" [checked]="joinByLink()" (change)="joinByLink.set(checked($event))" />
+		<span>
+			<span class="block">{{ 'Anyone with the link can join' | t }}</span>
+			<span class="block text-sm text-mute">{{ 'You get the link once the tournament is created.' | t }}</span>
+		</span>
+	</label>
+
+	@if (failed()) {
+		<p class="rounded-xl border border-danger p-3 text-sm" role="alert">{{ 'Could not create the tournament. Check your connection and try again.' | t }}</p>
+	}
+
+	<div class="flex gap-2">
+		<button class="ds-btn ds-btn-primary" type="submit" [disabled]="saving()">{{ (saving() ? 'Creating…' : 'Create tournament') | t }}</button>
+		<a class="ds-btn ds-btn-ghost" routerLink="/online">{{ 'Cancel' | t }}</a>
+	</div>
+</form>

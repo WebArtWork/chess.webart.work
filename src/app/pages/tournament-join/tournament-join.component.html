@@ -1,0 +1,42 @@
+<section class="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pb-8 pt-6 sm:px-6">
+	@if (user() === null) {
+		<div class="ds-card items-start gap-3 p-5">
+			<h1 class="text-xl font-semibold tracking-tight">{{ 'You are invited to a tournament' | t }}</h1>
+			<p class="text-mute">{{ 'Sign in to join it.' | t }}</p>
+			<a class="ds-btn ds-btn-primary" [routerLink]="signInLink" [queryParams]="{ next }">{{ 'Sign in' | t }}</a>
+		</div>
+	} @else if (loading()) {
+		<div class="h-40 animate-pulse rounded-xl bg-soft" role="status" [attr.aria-label]="'Loading' | t"></div>
+	} @else if (missing()) {
+		<div class="ds-card items-start gap-3 p-5">
+			<h1 class="text-xl font-semibold tracking-tight">{{ 'Tournament not found' | t }}</h1>
+			<p class="text-mute">{{ 'The link may be wrong, or the organizer closed it.' | t }}</p>
+			<a class="ds-btn ds-btn-outline" routerLink="/online">{{ 'Online' | t }}</a>
+		</div>
+	} @else if (item(); as tournament) {
+		<div class="ds-card items-start gap-3 p-5">
+			<p class="text-sm text-mute">{{ 'You are invited to a tournament' | t }}</p>
+			<h1 class="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{{ tournament.title }}</h1>
+			<dl class="flex flex-col gap-1 text-sm">
+				@if (tournament.ownerName) {
+					<div class="flex gap-2">
+						<dt class="text-mute">{{ 'Organizer' | t }}:</dt>
+						<dd>{{ tournament.ownerName }}</dd>
+					</div>
+				}
+				<div class="flex gap-2">
+					<dt class="text-mute">{{ 'Game clock' | t }}:</dt>
+					<dd>{{ tournament.timeControl }}</dd>
+				</div>
+				<div class="flex gap-2">
+					<dt class="text-mute">{{ 'Players' | t }}:</dt>
+					<dd>{{ tournament.memberUids.length + 1 }}</dd>
+				</div>
+			</dl>
+			@if (failed()) {
+				<p class="text-sm text-danger" role="alert">{{ 'Could not join. Check your connection and try again.' | t }}</p>
+			}
+			<button class="ds-btn ds-btn-primary" type="button" [disabled]="joining()" (click)="join()">{{ (joining() ? 'Joining…' : 'Join the tournament') | t }}</button>
+		</div>
+	}
+</section>

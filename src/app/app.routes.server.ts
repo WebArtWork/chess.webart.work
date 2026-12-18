@@ -28,6 +28,24 @@ export const serverRoutes: ServerRoute[] = [
 		renderMode: RenderMode.Client,
 	},
 	{
+		// WebGL exists only in the browser
+		path: 'world',
+		renderMode: RenderMode.Client,
+	},
+	{
+		path: 'world/library',
+		renderMode: RenderMode.Client,
+	},
+	{
+		path: 'tournament/create',
+		renderMode: RenderMode.Client,
+	},
+	{
+		// a tournament's invite link
+		path: 'tournament/:id',
+		renderMode: RenderMode.Client,
+	},
+	{
 		// One page for every game, filled from /game/g/<id>.json in the browser.
 		path: 'library/games/:id',
 		renderMode: RenderMode.Client,

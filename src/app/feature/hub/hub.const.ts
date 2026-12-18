@@ -23,7 +23,7 @@ export const PRACTICE_GROUPS: HubGroup[] = [
 			},
 			{
 				title: 'Review',
-				detail: 'Missed puzzles come back after 1, 3 and 7 days, plus mistakes from your own games.',
+				detail: 'Missed puzzles come back after 1, 3 and 7 days.',
 				path: '/practice/review',
 			},
 		],

@@ -74,13 +74,25 @@
 			<p class="text-sm text-danger" role="alert">{{ problem | t }}</p>
 		}
 
+		<!-- a tournament without a class: the organizer shares this link to let players in -->
+		@if (isTournament() && isOwner() && klass()?.joinByLink) {
+			<div class="ds-card gap-2 p-4">
+				<p class="text-sm font-medium">{{ 'Invite link' | t }}</p>
+				<div class="flex gap-2">
+					<input class="ds-input min-w-0 flex-1 text-sm" type="text" readonly [value]="inviteUrl()" [attr.aria-label]="'Invite link' | t" (focus)="$any($event.target).select()" />
+					<button class="ds-btn ds-btn-outline shrink-0" type="button" (click)="copyInvite()">{{ (copied() ? 'Copied' : 'Copy') | t }}</button>
+				</div>
+				<p class="text-xs text-mute">{{ 'Anyone signed in who opens it can join.' | t }}</p>
+			</div>
+		}
+
 		@if (!lesson()) {
 			<div class="ds-card items-start gap-3 p-5">
 				@if (isOwner()) {
-					<p>{{ 'Start the lesson when your class is ready.' | t }}</p>
-					<button class="ds-btn ds-btn-primary" type="button" [disabled]="busy()" (click)="startLesson()">{{ 'Start lesson' | t }}</button>
+					<p>{{ (isTournament() ? 'Start the tournament when the players are here.' : 'Start the lesson when your class is ready.') | t }}</p>
+					<button class="ds-btn ds-btn-primary" type="button" [disabled]="busy()" (click)="startLesson()">{{ (isTournament() ? 'Start tournament' : 'Start lesson') | t }}</button>
 				} @else {
-					<p>{{ 'The lesson has not started yet. Ask the class owner to start it, then refresh.' | t }}</p>
+					<p>{{ (isTournament() ? 'The tournament has not started yet. Ask the organizer to start it, then refresh.' : 'The lesson has not started yet. Ask the class owner to start it, then refresh.') | t }}</p>
 					<button class="ds-btn ds-btn-outline" type="button" (click)="refresh()">{{ 'Refresh' | t }}</button>
 				}
 			</div>
@@ -89,7 +101,7 @@
 				<div class="ds-card items-start gap-3 p-4 text-sm">
 					<p>{{ 'The tournament is finished.' | t }}</p>
 					@if (isOwner()) {
-						<button class="ds-btn ds-btn-outline" type="button" [disabled]="busy()" (click)="startLesson()">{{ 'Start a new lesson' | t }}</button>
+						<button class="ds-btn ds-btn-outline" type="button" [disabled]="busy()" (click)="startLesson()">{{ (isTournament() ? 'Start a new tournament' : 'Start a new lesson') | t }}</button>
 					}
 				</div>
 			}

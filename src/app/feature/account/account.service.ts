@@ -3,7 +3,7 @@ import type { User } from 'firebase/auth';
 import { FirebaseService } from '../firebase/firebase.service';
 
 /** Subcollections of `users/{uid}`; see firestore.rules. */
-const USER_COLLECTIONS = ['games', 'events', 'progress', 'openings'];
+const USER_COLLECTIONS = ['games', 'events', 'progress', 'openings', 'friends'];
 /** Firestore allows 500 writes per batch. */
 const BATCH_SIZE = 400;
 
@@ -40,14 +40,14 @@ export class AccountService {
 	}
 
 	/**
-	 * Deletes everything stored for the user: saved games, rating history, progress, the classes
-	 * they own and the profile document. Subcollections go first; Firestore does not delete them with their parent.
+	 * Deletes everything stored for the user: saved games, rating history, progress, friends, the classes
+	 * they own, the nick and the profile document. Subcollections go first; Firestore does not delete them with their parent.
 	 */
 	async deleteData(uid: string): Promise<void> {
 		const db = await this._firebase.firestore();
 		if (!db) throw new Error('Firestore is only available in the browser.');
 
-		const { collection, deleteDoc, doc, getDocs, query, where, writeBatch } = await import('firebase/firestore');
+		const { collection, doc, getDoc, getDocs, query, where, writeBatch } = await import('firebase/firestore');
 		// the lessons of the classes this user owns: Firestore does not delete subcollections with their parent
 		const owned = await getDocs(query(collection(db, 'classes'), where('ownerUid', '==', uid)));
 		const lessons = (
@@ -68,6 +68,11 @@ export class AccountService {
 		// then the lessons themselves, then the classes
 		await remove(lessons);
 		await remove(owned.docs);
-		await deleteDoc(doc(db, 'users', uid));
+		// the profile and the nick it names go together, so the nick is free again
+		const nick = String((await getDoc(doc(db, 'users', uid))).data()?.['nick'] ?? '');
+		const last = writeBatch(db);
+		if (nick) last.delete(doc(db, 'nicks', nick));
+		last.delete(doc(db, 'users', uid));
+		await last.commit();
 	}
 }

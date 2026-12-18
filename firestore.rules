@@ -18,8 +18,10 @@ service cloud.firestore {
 
 		// users/{uid}: identity copied from the Google account. Mirrors src/app/feature/account.
 		function validProfile(data) {
-			return data.keys().hasOnly(['displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+			return data.keys().hasOnly(['displayName', 'email', 'photoUrl', 'nick', 'avatar', 'createdAt', 'updatedAt'])
 				&& stringUpTo(data.displayName, 200)
+				// a photo the user uploaded: a small JPEG, see src/app/feature/account/avatar.service.ts
+				&& (!('avatar' in data) || (stringUpTo(data.avatar, 100000) && (data.avatar == '' || data.avatar.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'))))
 				&& stringUpTo(data.email, 320)
 				&& stringUpTo(data.photoUrl, 2048)
 				&& data.createdAt is timestamp
@@ -41,14 +43,18 @@ service cloud.firestore {
 		// class mates are listed by email and can read it once they sign in with that verified email.
 		// isPublic is stored but grants nothing yet: showing a class to everyone needs the mate list
 		// kept out of the public document first.
+		// A class mate is listed by verified email; a tournament player (kind 'tournament') by uid,
+		// added by the owner from their friends or joining with the invite link.
 		function isMate(data) {
 			return signedIn()
-				&& request.auth.token.email_verified == true
-				&& request.auth.token.email in data.emails;
+				&& (
+					(request.auth.token.email_verified == true && request.auth.token.email in data.emails)
+					|| request.auth.uid in data.memberUids
+				);
 		}
 
 		function validClass(data) {
-			return data.keys().hasOnly(['title', 'ownerUid', 'ownerName', 'ownerEmail', 'weekly', 'days', 'time', 'duration', 'timeControl', 'isPublic', 'emails', 'createdAt', 'updatedAt'])
+			return data.keys().hasOnly(['title', 'ownerUid', 'ownerName', 'ownerEmail', 'weekly', 'days', 'time', 'duration', 'timeControl', 'isPublic', 'emails', 'kind', 'memberUids', 'joinByLink', 'createdAt', 'updatedAt'])
 				&& stringUpTo(data.title, 200) && data.title.size() > 0
 				&& data.ownerUid == request.auth.uid
 				// the creator's name and email, copied so class mates can see who leads the class;
@@ -67,12 +73,18 @@ service cloud.firestore {
 				&& stringUpTo(data.timeControl, 10)
 				&& data.isPublic is bool
 				&& data.emails is list && data.emails.size() <= 200
+				// a tournament without a class; classes saved before this existed have none of these
+				&& (!('kind' in data) || data.kind in ['class', 'tournament'])
+				&& (!('memberUids' in data) || (data.memberUids is list && data.memberUids.size() <= 200))
+				&& (!('joinByLink' in data) || data.joinByLink is bool)
+				// whoever has the link sees the document, so it lists no emails then
+				&& (data.get('joinByLink', false) == false || data.emails.size() == 0)
 				&& data.updatedAt == request.time;
 		}
 
 		match /classes/{classId} {
 			allow read: if signedIn()
-				&& (resource.data.ownerUid == request.auth.uid || isMate(resource.data));
+				&& (resource.data.ownerUid == request.auth.uid || isMate(resource.data) || resource.data.get('joinByLink', false) == true);
 			allow create: if signedIn()
 				&& validClass(request.resource.data)
 				&& request.resource.data.createdAt == request.time;
@@ -80,6 +92,12 @@ service cloud.firestore {
 				&& resource.data.ownerUid == request.auth.uid
 				&& validClass(request.resource.data)
 				&& request.resource.data.createdAt == resource.data.createdAt;
+			// joining by the invite link: a signed-in user adds only themselves to the players
+			allow update: if signedIn()
+				&& resource.data.get('joinByLink', false) == true
+				&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids'])
+				&& request.resource.data.memberUids == resource.data.get('memberUids', []).concat([request.auth.uid])
+				&& request.resource.data.memberUids.size() <= 200;
 			allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
 
 			// The class's own document says who the owner and the class mates are.
@@ -331,14 +349,65 @@ service cloud.firestore {
 			allow delete: if isOwner(uid);
 		}
 
+		// Nicknames, so friends can find each other on the site. Mirrors src/app/feature/friends.
+		// nicks/{nick} is public to signed-in users and points to its owner; users/{uid}.nick names the
+		// owner's one nick. Both change in one batch, so a user never holds two nicks.
+		function validNick(nick) {
+			return nick is string && nick.matches('^[a-z0-9_]{3,20}$');
+		}
+
+		function userPath(uid) {
+			return /databases/$(database)/documents/users/$(uid);
+		}
+
+		function nickPath(nick) {
+			return /databases/$(database)/documents/nicks/$(nick);
+		}
+
+		// the profile's nick, if any, is a nick this user owns after the write
+		function nickOwned(uid, data) {
+			return data.get('nick', '') == ''
+				|| (validNick(data.nick) && existsAfter(nickPath(data.nick)) && getAfter(nickPath(data.nick)).data.uid == uid);
+		}
+
+		match /nicks/{nick} {
+			// looked up by the exact nick only: nobody can list every user
+			allow get: if signedIn();
+			allow create: if signedIn()
+				&& validNick(nick)
+				&& request.resource.data.keys().hasOnly(['uid', 'name', 'createdAt'])
+				&& request.resource.data.uid == request.auth.uid
+				&& stringUpTo(request.resource.data.name, 200)
+				&& request.resource.data.createdAt == request.time
+				&& getAfter(userPath(request.auth.uid)).data.get('nick', '') == nick;
+			// on a change of nick, or with the account
+			allow delete: if signedIn()
+				&& resource.data.uid == request.auth.uid
+				&& (!existsAfter(userPath(request.auth.uid)) || getAfter(userPath(request.auth.uid)).data.get('nick', '') != nick);
+		}
+
+		// users/{uid}/friends/{friendUid}: someone the user added by nick. Only the user sees the list.
+		match /users/{uid}/friends/{friendUid} {
+			allow read, delete: if isOwner(uid);
+			allow create: if isOwner(uid)
+				&& friendUid != uid
+				&& request.resource.data.keys().hasOnly(['nick', 'name', 'createdAt'])
+				&& validNick(request.resource.data.nick)
+				&& get(nickPath(request.resource.data.nick)).data.uid == friendUid
+				&& stringUpTo(request.resource.data.name, 200)
+				&& request.resource.data.createdAt == request.time;
+		}
+
 		match /users/{uid} {
 			allow read: if isOwner(uid);
 			allow create: if isOwner(uid)
 				&& validProfile(request.resource.data)
+				&& nickOwned(uid, request.resource.data)
 				&& request.resource.data.createdAt == request.time
 				&& request.resource.data.updatedAt == request.time;
 			allow update: if isOwner(uid)
 				&& validProfile(request.resource.data)
+				&& nickOwned(uid, request.resource.data)
 				&& request.resource.data.createdAt == resource.data.createdAt
 				&& request.resource.data.updatedAt == request.time;
 			allow delete: if isOwner(uid);

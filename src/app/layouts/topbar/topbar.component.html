@@ -204,7 +204,7 @@
 				routerLink="/profile"
 				[attr.aria-label]="(user() ? 'Your profile' : 'Sign in') | t"
 			>
-				@if (user()?.photoURL; as photo) {
+				@if (avatar.photo(); as photo) {
 					<img class="size-full object-cover" [src]="photo" alt="" referrerpolicy="no-referrer" width="44" height="44" />
 				} @else {
 					<app-icon name="profile" />

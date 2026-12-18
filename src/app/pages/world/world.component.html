@@ -1,0 +1,281 @@
+<section class="relative h-full min-h-[24rem] w-full overflow-hidden bg-[#30241e] text-[#f5e8cf]">
+	<div #host class="absolute inset-0" role="group" [attr.aria-label]="'Greek temple with {count} theory rooms' | t: { count }"></div>
+
+	<header #header class="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-4 bg-linear-to-b from-[#1c130e]/95 via-[#231914]/65 to-transparent p-4 pb-12 sm:p-6 sm:pb-14">
+		<div>
+			<h1 class="font-serif! text-2xl! tracking-wide text-[#f5e8cf]! sm:text-3xl!">{{ 'Temple of chess' | t }}</h1>
+			<p class="mt-1 text-xs text-[#dfbe8d]">{{ '{count} theory rooms' | t: { count } }}</p>
+			<!-- the visitor's way through the temple: rooms done and the rank from solved puzzles -->
+			<div class="mt-3 flex w-60 flex-col gap-2 rounded-lg border border-[#ac8659]/50 bg-[#271b15]/80 px-3 py-2 text-xs" [class.hidden]="seated()">
+				<div>
+					<div class="flex items-baseline justify-between gap-2">
+						<span class="font-semibold text-[#f3d5a0]">{{ 'Rank: {name}' | t: { name: rank().name | t } }}</span>
+						<span class="text-[#dec9ab]">{{ 'level {level}' | t: { level: rank().level } }}</span>
+					</div>
+					<div class="mt-1 h-1.5 overflow-hidden rounded-full bg-[#51382b]" role="progressbar" [attr.aria-label]="'Way to the next rank' | t" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="rank().share * 100">
+						<div class="h-full rounded-full bg-[#e7c795]" [style.width.%]="rank().share * 100"></div>
+					</div>
+					<p class="mt-1 text-[#dec9ab]">
+						@if (rank().next; as next) {
+							{{ '{count} puzzles to {rank}' | t: { count: rank().left, rank: next | t } }}
+						} @else {
+							{{ 'The highest rank' | t }}
+						}
+					</p>
+				</div>
+				<div>
+					<div class="flex items-baseline justify-between gap-2">
+						<span class="font-semibold text-[#f3d5a0]">{{ 'Temple progress' | t }}</span>
+						<span class="text-[#dec9ab]">{{ templePercent() }}%</span>
+					</div>
+					<div class="mt-1 h-1.5 overflow-hidden rounded-full bg-[#51382b]" role="progressbar" [attr.aria-label]="'Temple progress' | t" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="templePercent()">
+						<div class="h-full rounded-full bg-[#8fbf6a]" [style.width.%]="templePercent()"></div>
+					</div>
+					<p class="mt-1 text-[#dec9ab]">{{ 'Read each lesson to the end and solve {count} puzzles in its room' | t: { count: roomPuzzles } }}</p>
+				</div>
+			</div>
+		</div>
+		@if (mode() !== 'locked') {
+			<nav class="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
+				<button type="button" class="grid size-9 place-items-center rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 text-[#f5e8cf] hover:bg-[#51382b] focus-visible:outline-2 focus-visible:outline-[#e7c795]" [attr.aria-label]="'World settings' | t" [attr.aria-expanded]="settingsOpen()" (click)="settingsOpen.set(!settingsOpen())">
+					<app-icon name="settings" />
+				</button>
+				<a class="rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 px-3 py-2 text-xs font-semibold text-[#f5e8cf]! no-underline! hover:bg-[#51382b]" routerLink="/online">{{ 'Back to Online' | t }}</a>
+				<a class="rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 px-3 py-2 text-xs font-semibold text-[#f5e8cf]! no-underline! hover:bg-[#51382b]" routerLink="/theory">{{ 'Theory list' | t }}</a>
+			</nav>
+		}
+	</header>
+
+	@if (settingsOpen() && mode() !== 'locked') {
+		<!-- the World's settings: how the theory is shown on the wall parchment -->
+		<div class="absolute inset-0 z-20 grid place-items-center bg-[#1c130e]/55 p-4" (click)="settingsOpen.set(false)">
+			<section class="w-full max-w-sm rounded-xl border border-[#ac8659] bg-[#271b15] p-5 text-[#f5e8cf] shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="world-settings-title" (click)="$event.stopPropagation()" (keydown.escape)="settingsOpen.set(false)">
+				<div class="flex items-center justify-between gap-3">
+					<h2 id="world-settings-title" class="m-0! font-serif! text-xl! text-[#f5e8cf]!">{{ 'World settings' | t }}</h2>
+					<button type="button" class="grid size-8 place-items-center rounded-md text-[#dec9ab] hover:bg-[#51382b]" [attr.aria-label]="'Close' | t" (click)="settingsOpen.set(false)">
+						<app-icon name="close" />
+					</button>
+				</div>
+				<h3 class="mt-4 mb-2! text-xs! font-semibold tracking-wide text-[#dfbe8d]! uppercase">{{ 'Theory' | t }}</h3>
+				<label class="flex flex-col gap-1.5 text-sm">
+					{{ 'Next theory page every' | t }}
+					<select class="rounded-md border border-[#ac8659]/70 bg-[#3a2a20] px-3 py-2 text-sm text-[#f5e8cf] focus-visible:outline-2 focus-visible:outline-[#e7c795]" (change)="setPageSeconds($any($event.target).value)">
+						@for (choice of pageChoices; track choice.seconds) {
+							<option [value]="choice.seconds" [selected]="choice.seconds === pageSeconds()">{{ choice.label | t }}</option>
+						}
+					</select>
+				</label>
+				<fieldset class="mt-4 flex flex-col gap-1.5 text-sm">
+					<legend class="mb-1.5">{{ 'Text size on the parchment' | t }}</legend>
+					<div class="grid grid-cols-3 gap-1 rounded-md border border-[#ac8659]/70 bg-[#3a2a20] p-1">
+						@for (choice of fontChoices; track choice.size) {
+							<button type="button" class="rounded px-2 py-1.5 font-semibold" [class]="choice.size === fontSize() ? 'bg-[#e7c795] text-[#2b1d14]' : 'text-[#f5e8cf] hover:bg-[#51382b]'" [attr.aria-pressed]="choice.size === fontSize()" (click)="setFontSize(choice.size)">
+								{{ choice.label | t }}
+							</button>
+						}
+					</div>
+				</fieldset>
+			</section>
+		</div>
+	}
+
+	@if (rankUp(); as name) {
+		<div class="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center p-4" role="status">
+			<p class="rounded-xl border border-[#e7c795] bg-[#271b15]/95 px-5 py-3 font-serif text-xl text-[#f3d5a0] shadow-2xl">{{ 'New rank: {name}!' | t: { name: name | t } }}</p>
+		</div>
+	}
+
+	@if (sitCard(); as card) {
+		<!-- C at a table: a game with the room's master or keeper, or the puzzles of the room's topic -->
+		<div class="absolute inset-0 z-20 grid place-items-center bg-[#1c130e]/55 p-4" (click)="sitAt.set(null)">
+			<section class="w-full max-w-sm rounded-xl border border-[#ac8659] bg-[#271b15] p-5 text-[#f5e8cf] shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="world-sit-title" (click)="$event.stopPropagation()" (keydown.escape)="sitAt.set(null)">
+				<div class="flex items-center justify-between gap-3">
+					<h2 id="world-sit-title" class="m-0! font-serif! text-xl! text-[#f5e8cf]!">{{ 'At the table' | t }}</h2>
+					<button type="button" class="grid size-8 place-items-center rounded-md text-[#dec9ab] hover:bg-[#51382b]" [attr.aria-label]="'Close' | t" (click)="sitAt.set(null)">
+						<app-icon name="close" />
+					</button>
+				</div>
+				<p class="mt-1 text-sm text-[#dfbe8d]">{{ card.title | t }}</p>
+				<div class="mt-4 flex flex-col gap-2">
+					<button type="button" class="rounded-md bg-[#e7c795] px-4 py-2.5 text-left text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7c795]" (click)="sit('game')">
+						{{ 'Play a game with {name}' | t: { name: (card.inspiredBy ?? 'Keeper of the room') | t } }}
+					</button>
+					<button type="button" class="flex flex-col rounded-md border border-[#ac8659]/70 px-4 py-2.5 text-left text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b]" (click)="sit('puzzles')">
+						{{ 'Solve puzzles on this topic' | t }}
+						<span class="text-xs font-normal text-[#dec9ab]">{{ 'Solved in this room: {solved} of {count}' | t: { solved: roomProgress()?.solved ?? 0, count: roomPuzzles } }}</span>
+					</button>
+				</div>
+			</section>
+		</div>
+	}
+
+	@if (loading()) {
+		<div class="pointer-events-none absolute inset-0 grid place-items-center" role="status" [attr.aria-label]="'Loading' | t">
+			<span class="size-8 animate-spin rounded-full border-[3px] border-white/30 border-t-white motion-reduce:animate-pulse" aria-hidden="true"></span>
+		</div>
+	} @else if (failed()) {
+		<div class="absolute inset-0 grid place-items-center p-4">
+			<div class="ds-card max-w-sm items-start gap-3 p-5 text-fg">
+				<p>{{ 'Your browser could not show the 3D world. Check that hardware acceleration (WebGL) is on.' | t }}</p>
+				<a class="ds-btn ds-btn-outline" routerLink="/theory">{{ 'Open the Theory page' | t }}</a>
+			</div>
+		</div>
+	} @else {
+		@if (mode() === 'locked') {
+			<span class="pointer-events-none absolute top-1/2 left-1/2 size-1.5 -translate-1/2 rounded-full bg-[#f5e8cf] ring-1 ring-[#30241e]/60" aria-hidden="true"></span>
+		}
+		<div class="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-4 sm:p-6">
+			<div #card class="flex max-w-full flex-col items-center gap-2 rounded-xl border border-[#ac8659]/70 bg-[#271b15]/95 px-4 py-3 text-center shadow-lg">
+				@if (puzzles(); as set) {
+					<p class="font-serif text-lg leading-tight">{{ 'Puzzles: {topic}' | t: { topic: set.title | t } }}</p>
+					<p class="text-sm font-semibold text-[#f3d5a0]" aria-live="polite">
+						@switch (set.state) {
+							@case ('loading') {
+								{{ 'Setting up the position…' | t }}
+							}
+							@case ('solving') {
+								{{ (run()?.puzzle?.side === 'white' ? 'White to move: find the best move' : 'Black to move: find the best move') | t }}
+							}
+							@case ('solved') {
+								{{ 'Solved!' | t }}
+							}
+							@case ('missed') {
+								@if (set.answer && set.answerPiece) {
+									{{ 'Not this time. The move was {move}: {piece} from {from} to {to}, shown in blue' | t: { move: set.answer, piece: set.answerPiece | t, from: set.answerFrom ?? '', to: set.answerTo ?? '' } }}
+								} @else {
+									{{ (set.answer ? 'Not this time. The move was {move}' : 'Not this time') | t: { move: set.answer ?? '' } }}
+								}
+							}
+							@case ('failed') {
+								{{ 'Could not load the puzzles' | t }}
+							}
+							@default never;
+						}
+					</p>
+					@if (set.state === 'solving' && set.clues && clue(); as hint) {
+						<div class="flex max-w-80 flex-col gap-1 rounded-md border border-[#f0a030]/60 bg-[#3a2a20] px-3 py-2 text-left text-xs text-[#f5e8cf]" aria-live="polite">
+							<p>
+								<span class="font-semibold text-[#f0b860]">{{ 'Idea:' | t }}</span>
+								@for (idea of hint.ideas; track idea; let last = $last) {
+									{{ idea | t }}{{ last ? '' : ' · ' }}
+								}
+							</p>
+							@if (set.clues > 1) {
+								<p>
+									<span class="font-semibold text-[#f0b860]">{{ 'Piece:' | t }}</span>
+									{{ '{piece} on {square}, ringed in orange' | t: { piece: hint.piece | t, square: hint.from } }}
+								</p>
+							}
+						</div>
+					}
+					<!-- one line: this room's count, and where the visitor is in the topic's puzzles -->
+					<p class="text-xs text-[#dec9ab]">
+						{{ 'In this room: {solved} of {count} · puzzle {number} of {total}' | t: { solved: roomProgress()?.solved ?? 0, count: roomPuzzles, number: set.index + 1, total: set.pool.length } }}
+					</p>
+					<div class="flex flex-wrap justify-center gap-2">
+						@if (set.state === 'solving') {
+							<button type="button" class="pointer-events-auto rounded-md border border-[#f0a030]/70 px-4 py-2 text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b] disabled:cursor-not-allowed disabled:opacity-50" [disabled]="set.clues >= 2" (click)="takeHint()">
+								{{ 'Hint ({used} of {count})' | t: { used: set.clues, count: 2 } }}
+							</button>
+							<!-- skipping moves on without a miss: the puzzle is neither solved nor failed -->
+							<button type="button" class="pointer-events-auto rounded-md border border-[#ac8659]/70 px-4 py-2 text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b]" (click)="nextPuzzle()">
+								{{ 'Skip puzzle' | t }}
+							</button>
+						}
+						@if (set.state === 'solved' || set.state === 'missed') {
+							<button type="button" class="pointer-events-auto rounded-md bg-[#e7c795] px-4 py-2 text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8]" (click)="nextPuzzle()">
+								{{ 'Next puzzle' | t }}
+							</button>
+						}
+						<button type="button" class="pointer-events-auto rounded-md border border-[#ac8659]/70 px-4 py-2 text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b]" (click)="leaveGame()">
+							{{ 'Stand up from the table' | t }}
+						</button>
+					</div>
+					<p class="text-xs text-[#dec9ab]">{{ 'Esc also leaves the table' | t }}</p>
+				} @else if (game(); as played) {
+					<p class="font-serif text-lg leading-tight">
+						{{ (played.color === 'w' ? 'You play White against {name}' : 'You play Black against {name}') | t: { name: opponent() } }}
+					</p>
+					<p class="text-sm font-semibold text-[#f3d5a0]" aria-live="polite">
+						@switch (played.turn) {
+							@case ('you') {
+								@if (played.draw === 'pending') {
+									{{ '{name} is thinking about your draw offer…' | t: { name: opponent() } }}
+								} @else if (played.draw === 'declined') {
+									{{ '{name} declined the draw. Your move' | t: { name: opponent() } }}
+								} @else {
+									{{ (played.check ? 'Check! Your move' : 'Your move: click a piece, then its square') | t }}
+								}
+							}
+							@case ('keeper') {
+								{{ '{name} is thinking…' | t: { name: opponent() } }}
+							}
+							@case ('over') {
+								@switch (played.result) {
+									@case ('win') {
+										{{ 'You won!' | t }}
+									}
+									@case ('loss') {
+										{{ (played.reason === 'resigned' ? 'You gave up the game' : '{name} won' ) | t: { name: opponent() } }}
+									}
+									@default {
+										{{ (played.reason === 'agreed' ? 'Draw agreed' : 'Draw') | t }}
+									}
+								}
+							}
+						}
+					</p>
+					<div class="flex flex-wrap justify-center gap-2">
+						@if (played.turn !== 'over') {
+							<button type="button" class="pointer-events-auto rounded-md border border-[#ac8659]/70 px-4 py-2 text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b] disabled:cursor-not-allowed disabled:opacity-50" [disabled]="!played.canOfferDraw" (click)="offerDraw()">
+								{{ 'Offer a draw' | t }}
+							</button>
+						}
+						<button type="button" class="pointer-events-auto rounded-md border border-[#ac8659]/70 px-4 py-2 text-sm font-semibold text-[#f5e8cf] hover:bg-[#51382b]" (click)="leaveGame()">
+							{{ (played.turn === 'over' ? 'Stand up from the table' : 'Give up and stand up') | t }}
+						</button>
+					</div>
+					<p class="text-xs text-[#dec9ab]">{{ 'Esc also leaves the table' | t }}</p>
+				} @else if (room(); as lesson) {
+					<p class="font-serif text-lg leading-tight">{{ lesson.title | t }}</p>
+					@if (roomProgress(); as done) {
+						<div class="flex w-full max-w-72 items-center gap-2 text-xs text-[#dec9ab]">
+							<span>{{ (done.read ? 'Lesson read' : 'Lesson not read yet') | t }}</span>
+							<span aria-hidden="true">·</span>
+							<span>{{ 'Puzzles {solved} of {count}' | t: { solved: done.solved > roomPuzzles ? roomPuzzles : done.solved, count: roomPuzzles } }}</span>
+							<div class="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-[#51382b]" aria-hidden="true">
+								<div class="h-full rounded-full bg-[#8fbf6a]" [style.width.%]="roomPercent(lesson.slug)"></div>
+							</div>
+						</div>
+					}
+					@if (mode() === 'paused') {
+						<a class="pointer-events-auto text-sm text-[#f3d5a0]! underline!" [routerLink]="['/theory', lesson.slug]">{{ 'Open theory lesson' | t }}</a>
+					} @else if (table()) {
+						<p class="text-xs text-[#f3d5a0]">{{ 'Press C to sit down at this table' | t }}</p>
+					} @else if (near(); as keeper) {
+						<p class="text-xs text-[#f3d5a0]">{{ (speech()?.slug === keeper ? 'Press E to end the talk' : 'Press E to read the lesson on the wall') | t }}</p>
+					} @else if (speech()?.slug !== lesson.slug) {
+						<p class="text-xs text-[#f3d5a0]">{{ 'Walk up to the keeper to hear the lesson' | t }}</p>
+					}
+					@if (speech()?.slug === lesson.slug && mode() !== 'paused') {
+						<p class="text-xs text-[#dec9ab]">{{ 'Scroll the mouse wheel to turn the parchment pages' | t }}</p>
+					}
+				}
+				@switch (mode()) {
+					@case ('paused') {
+						<button type="button" class="pointer-events-auto rounded-md bg-[#e7c795] px-4 py-2 text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7c795]" (click)="enter()">
+							{{ 'Walk inside' | t }}
+						</button>
+						<p class="text-xs text-[#dec9ab]">{{ 'WASD to walk · Mouse to look · Esc to release' | t }}</p>
+					}
+					@case ('locked') {
+						<p class="text-xs text-[#dec9ab]">{{ 'WASD to walk · Mouse to look · Esc to release' | t }}</p>
+					}
+					@case ('drag') {
+						<p class="text-xs text-[#dec9ab]">{{ 'WASD to walk · Drag to look · Esc to pause' | t }}</p>
+					}
+				}
+			</div>
+		</div>
+	}
+</section>

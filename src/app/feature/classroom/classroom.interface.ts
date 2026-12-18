@@ -20,9 +20,29 @@ export interface ClassInput {
 	emails: string[];
 }
 
+/**
+ * `class` meets as a group; `tournament` is one tournament without a class: its players are
+ * friends the owner added and whoever joins with the invite link. Both play in `lessons`.
+ */
+export type ClassKind = 'class' | 'tournament';
+
+/** What creating a tournament without a class saves, besides a ClassInput with no schedule. */
+export interface TournamentInput {
+	title: string;
+	timeControl: string;
+	/** Friends the owner added, by uid. */
+	memberUids: string[];
+	/** Anyone signed in who has the link can join. */
+	joinByLink: boolean;
+}
+
 /** A class as stored in Firestore. */
 export interface ClassItem extends ClassInput {
 	id: string;
+	kind: ClassKind;
+	/** Tournament players added by uid: the owner's friends and those who joined by link. */
+	memberUids: string[];
+	joinByLink: boolean;
 	ownerUid: string;
 	/** The creator's name and email, copied when the class is saved so class mates can see who leads it. Empty on older classes until the owner saves them again. */
 	ownerName: string;

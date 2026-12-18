@@ -1,6 +1,6 @@
 import { NgOptimizedImage } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { Capacitor } from '@capacitor/core';
 import { PreferencesComponent } from '../../components/preferences/preferences.component';
 import { AuthService } from '../../feature/auth/auth.service';
@@ -15,6 +15,7 @@ const SILENT_ERROR_CODES = new Set(['auth/popup-closed-by-user', 'auth/cancelled
 export class SignInComponent {
 	private readonly _auth = inject(AuthService);
 	private readonly _router = inject(Router);
+	private readonly _route = inject(ActivatedRoute);
 
 	/**
 	 * Google blocks its sign-in page inside the iOS app's web view ("disallowed_useragent"), so the iOS app
@@ -41,7 +42,9 @@ export class SignInComponent {
 
 		try {
 			await method();
-			await this._router.navigateByUrl('/profile');
+			// back to the page that asked for sign-in, e.g. a tournament invite; only a path on this site
+			const next = this._route.snapshot.queryParamMap.get('next') ?? '';
+			await this._router.navigateByUrl(next.startsWith('/') && !next.startsWith('//') ? next : '/profile');
 		} catch (error) {
 			const code = (error as { code?: string }).code ?? '';
 			if (!SILENT_ERROR_CODES.has(code)) {

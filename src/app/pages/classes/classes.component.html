@@ -7,6 +7,12 @@
 		</p>
 	}
 
+	@if (deleteFailed()) {
+		<p class="rounded-xl border border-danger p-4 text-sm" role="alert">
+			{{ 'Could not delete the class. Check your connection and try again.' | t }}
+		</p>
+	}
+
 	@if (loading()) {
 		<div class="flex flex-col gap-3" role="status" [attr.aria-label]="'Loading your classes' | t">
 			@for (item of [1, 2, 3]; track item) {
@@ -21,8 +27,8 @@
 	} @else if (classes().length) {
 		<ul class="divide-y divide-line overflow-hidden rounded-xl border border-line bg-card" [attr.aria-label]="'Your classes' | t">
 			@for (item of classes(); track item.id) {
-				<li>
-					<a class="flex flex-col gap-1 px-4 py-3.5 text-fg! no-underline hover:bg-soft" [routerLink]="['/class', item.id]">
+				<li class="flex items-center gap-2 hover:bg-soft">
+					<a class="flex min-w-0 flex-1 flex-col gap-1 px-4 py-3.5 text-fg! no-underline" [routerLink]="['/class', item.id]">
 						<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
 							<span class="font-semibold leading-snug [overflow-wrap:anywhere]">{{ item.title }}</span>
 							<span class="ds-badge">{{ (item.ownerUid === user()?.uid ? 'Owner' : 'Member') | t }}</span>
@@ -42,6 +48,18 @@
 							{{ '{count} member|{count} members' | t: { count: item.emails.length + 1 } }}
 						</span>
 					</a>
+					@if (item.ownerUid === user()?.uid) {
+						<button
+							class="ds-btn ds-btn-sm me-4 shrink-0"
+							[class]="confirmDelete() === item.id ? 'ds-btn-outline border-danger text-danger' : 'ds-btn-ghost text-mute'"
+							type="button"
+							[disabled]="deleting() === item.id"
+							(click)="remove(item)"
+							(blur)="confirmDelete.set(null)"
+						>
+							{{ (deleting() === item.id ? 'Deleting…' : confirmDelete() === item.id ? 'Tap again to delete' : 'Delete') | t }}
+						</button>
+					}
 				</li>
 			}
 		</ul>

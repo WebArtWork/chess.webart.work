@@ -1,0 +1,243 @@
+<section class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 pb-8 pt-4 sm:px-6">
+	<div>
+		<h1 class="text-xl font-semibold tracking-tight">{{ 'Online' | t }}</h1>
+		<p class="mt-0.5 text-sm text-mute">{{ 'Tournaments, classes and friends.' | t }}</p>
+	</div>
+
+	<!-- the World is not in the bar: this is the way in -->
+	<a class="ds-card flex-row! items-center justify-between gap-3 p-4 text-fg! no-underline hover:bg-soft" routerLink="/world">
+		<span>
+			<span class="block font-semibold">{{ 'World' | t }}</span>
+			<span class="block text-sm text-mute">{{ 'Explore a Greek temple with a room for every chess theory lesson.' | t }}</span>
+		</span>
+		<app-icon name="next" />
+	</a>
+
+	@if (user() === null) {
+		<div class="ds-card items-start gap-3 p-5">
+			<p class="text-mute">{{ 'Sign in to join classes and tournaments and to add friends.' | t }}</p>
+			<a class="ds-btn ds-btn-primary" routerLink="/sign-in">{{ 'Sign in' | t }}</a>
+		</div>
+	} @else if (loading()) {
+		<div class="grid gap-4 lg:grid-cols-2" role="status" [attr.aria-label]="'Loading' | t">
+			<div class="h-64 animate-pulse rounded-xl bg-soft"></div>
+			<div class="h-64 animate-pulse rounded-xl bg-soft"></div>
+		</div>
+	} @else {
+		@if (failed()) {
+			<p class="rounded-xl border border-danger p-3 text-sm" role="alert">
+				{{ 'Could not load your classes and friends. Check your connection and try again.' | t }}
+			</p>
+		}
+
+		<div class="grid items-start gap-4 lg:grid-cols-2">
+			<div class="flex flex-col gap-4">
+			<div class="ds-card gap-3 p-4">
+				<div class="flex items-center justify-between gap-2">
+					<h2 class="font-semibold">{{ 'Tournaments' | t }}</h2>
+					<a class="ds-btn ds-btn-outline ds-btn-sm" routerLink="/tournament/create">
+						<app-icon name="plus" />
+						{{ 'New tournament' | t }}
+					</a>
+				</div>
+				@if (tournaments().length) {
+					<ul class="-mx-2 flex flex-col">
+						@for (entry of tournaments(); track entry.item.id) {
+							<li class="flex items-center justify-between gap-3 rounded-lg px-2 py-2">
+								<span class="min-w-0">
+									<span class="block font-medium leading-snug [overflow-wrap:anywhere]">{{ entry.item.title }}</span>
+									<span class="block text-xs text-mute">{{ (entry.item.kind === 'tournament' ? 'Tournament' : 'In a class') | t }}</span>
+									@if (entry.live) {
+										<span class="flex items-center gap-1.5 text-sm font-medium text-ok">
+											<span class="size-2 animate-pulse rounded-full bg-ok" aria-hidden="true"></span>
+											{{ 'Under way now' | t }}
+										</span>
+									} @else {
+										<span class="block text-sm text-mute">
+											@if (entry.next; as next) {
+												{{ 'Next: {date}, {time}' | t: { date: dateLabel(next), time: timeLabel(next) } }}
+											} @else if (entry.item.kind === 'tournament') {
+												{{ (entry.last ? 'Finished' : 'Not started yet') | t }}
+											} @else {
+												{{ 'No fixed time: starts when the owner opens it' | t }}
+											}
+										</span>
+										@if (entry.last; as last) {
+											<span class="block text-xs text-mute">{{ 'Last: {date}' | t: { date: dateLabel(last) } }}</span>
+										}
+									}
+								</span>
+								<span class="flex shrink-0 items-center gap-1">
+									@if (entry.live) {
+										<a class="ds-btn ds-btn-primary" [routerLink]="['/lesson', entry.item.id]">{{ 'Join' | t }}</a>
+									} @else if (entry.item.ownerUid === user()?.uid && !(entry.item.kind === 'tournament' && entry.last)) {
+										<a class="ds-btn ds-btn-outline" [routerLink]="['/lesson', entry.item.id]">{{ 'Open' | t }}</a>
+									} @else if (entry.last) {
+										<a class="ds-btn ds-btn-ghost" [routerLink]="['/lesson', entry.item.id]">{{ 'Results' | t }}</a>
+									}
+									<!-- a class is deleted on the Class page; a tournament without a class here -->
+									@if (entry.item.kind === 'tournament' && entry.item.ownerUid === user()?.uid) {
+										<button
+											class="ds-btn ds-btn-sm"
+											[class]="confirmDelete() === entry.item.id ? 'ds-btn-outline border-danger text-danger' : 'ds-btn-ghost text-mute'"
+											type="button"
+											[disabled]="deleting() === entry.item.id"
+											(click)="removeTournament(entry.item)"
+											(blur)="confirmDelete.set(null)"
+										>
+											{{ (deleting() === entry.item.id ? 'Deleting…' : confirmDelete() === entry.item.id ? 'Tap again to delete' : 'Delete') | t }}
+										</button>
+									}
+								</span>
+							</li>
+						}
+					</ul>
+				} @else {
+					<p class="text-sm text-mute">{{ 'No tournaments yet. Start one with friends, or run one in your class.' | t }}</p>
+				}
+			</div>
+			<div class="ds-card gap-3 p-4">
+				<div class="flex items-center justify-between gap-2">
+					<h2 class="font-semibold">{{ 'My classes' | t }}</h2>
+					<span class="flex gap-1">
+						@if (user()?.email) {
+							<button
+								class="ds-btn ds-btn-ghost size-9 !p-0"
+								type="button"
+								aria-haspopup="dialog"
+								[attr.aria-label]="'Show my email as a QR code' | t"
+								[attr.title]="'Show my email as a QR code' | t"
+								(click)="showQr()"
+							>
+								<app-icon name="qr" />
+							</button>
+						}
+						<a
+							class="ds-btn ds-btn-ghost size-9 !p-0"
+							routerLink="/class/create"
+							[attr.aria-label]="'Create class' | t"
+							[attr.title]="'Create class' | t"
+						>
+							<app-icon name="plus" />
+						</a>
+					</span>
+				</div>
+
+				@if (shownClasses().length) {
+					<ul class="-mx-2 flex flex-col">
+						@for (item of shownClasses(); track item.id) {
+							<li>
+								<a class="flex flex-col rounded-lg px-2 py-1.5 text-fg! no-underline hover:bg-soft" [routerLink]="['/class', item.id]">
+									<span class="font-medium leading-snug [overflow-wrap:anywhere]">{{ item.title }}</span>
+									<span class="text-sm text-mute">
+										{{ (item.ownerUid === user()?.uid ? 'Owner' : 'Member') | t }} ·
+										@if (item.weekly) {
+											{{ days(item) }}, {{ item.time }}
+										} @else {
+											{{ 'No fixed time' | t }}
+										}
+									</span>
+								</a>
+							</li>
+						}
+					</ul>
+					<a class="self-start text-sm" routerLink="/classes">
+						{{ groups().length > shownClasses().length ? ('All classes ({count})' | t: { count: groups().length }) : ('Manage classes' | t) }}
+					</a>
+				} @else {
+					<p class="text-sm text-mute">{{ 'No classes yet. Create one, or show your QR code to a teacher to be added.' | t }}</p>
+				}
+			</div>
+
+			</div>
+			<div class="ds-card gap-3 p-4">
+				<h2 class="font-semibold">{{ 'Friends' | t }}</h2>
+
+				@if (nick() && !editingNick()) {
+					<p class="text-sm">
+						{{ 'Your nick:' | t }} <span class="font-medium">&#64;{{ nick() }}</span>
+						<button class="ms-1 text-sm text-brand underline" type="button" (click)="editingNick.set(true)">{{ 'Change' | t }}</button>
+					</p>
+				} @else {
+					<form class="flex flex-col gap-2" (submit)="$event.preventDefault(); saveNick(nickInput.value)">
+						<label class="text-sm" for="my-nick">
+							{{ (nick() ? 'Your new nick' : 'Pick a nick so friends can add you') | t }}
+						</label>
+						<div class="flex gap-2">
+							<input
+								#nickInput
+								id="my-nick"
+								class="ds-input min-w-0 flex-1"
+								autocomplete="off"
+								autocapitalize="none"
+								spellcheck="false"
+								maxlength="21"
+								[value]="nick()"
+								[attr.placeholder]="'e.g. magnus_fan' | t"
+								[attr.aria-describedby]="nickError() ? 'my-nick-error' : 'my-nick-hint'"
+							/>
+							<button class="ds-btn ds-btn-primary shrink-0" type="submit" [disabled]="busy()">{{ 'Save' | t }}</button>
+							@if (nick()) {
+								<button class="ds-btn ds-btn-ghost shrink-0" type="button" (click)="editingNick.set(false); nickError.set(null)">{{ 'Cancel' | t }}</button>
+							}
+						</div>
+						@if (nickError(); as error) {
+							<p id="my-nick-error" class="text-sm text-danger" role="alert">{{ error }}</p>
+						} @else {
+							<p id="my-nick-hint" class="text-xs text-mute">{{ 'Use 3 to 20 Latin letters, digits or _.' | t }}</p>
+						}
+					</form>
+				}
+
+				<form class="flex flex-col gap-2" (submit)="$event.preventDefault(); addFriend(friendInput)">
+					<label class="sr-only" for="friend-nick">{{ 'Friend’s nick' | t }}</label>
+					<div class="flex gap-2">
+						<input
+							#friendInput
+							id="friend-nick"
+							class="ds-input min-w-0 flex-1"
+							autocomplete="off"
+							autocapitalize="none"
+							spellcheck="false"
+							maxlength="21"
+							[attr.placeholder]="'Friend’s nick' | t"
+						/>
+						<button class="ds-btn ds-btn-outline shrink-0" type="submit" [disabled]="busy()">{{ 'Add' | t }}</button>
+					</div>
+					@if (addError(); as error) {
+						<p class="text-sm text-danger" role="alert">{{ error }}</p>
+					} @else if (added(); as name) {
+						<p class="text-sm text-ok" role="status">{{ '{name} is now in your friends.' | t: { name } }}</p>
+					}
+				</form>
+
+				@if (friends().length) {
+					<ul class="-mx-2 flex flex-col">
+						@for (friend of friends(); track friend.uid) {
+							<li class="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5">
+								<span class="min-w-0">
+									<span class="block font-medium leading-snug [overflow-wrap:anywhere]">{{ friend.name || '@' + friend.nick }}</span>
+									@if (friend.name) {
+										<span class="block text-sm text-mute">&#64;{{ friend.nick }}</span>
+									}
+								</span>
+								<button
+									class="ds-btn ds-btn-ghost size-8 shrink-0 !p-0 text-mute"
+									type="button"
+									[disabled]="busy()"
+									[attr.aria-label]="'Remove {name} from friends' | t: { name: friend.name || friend.nick }"
+									[attr.title]="'Remove from friends' | t"
+									(click)="removeFriend(friend)"
+								>
+									<app-icon name="close" />
+								</button>
+							</li>
+						}
+					</ul>
+				} @else {
+					<p class="text-sm text-mute">{{ 'No friends yet. Ask a friend for their nick and add them here.' | t }}</p>
+				}
+			</div>
+		</div>
+	}
+</section>

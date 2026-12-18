@@ -27,7 +27,7 @@ export const THEORY_GROUPS: { value: TheoryGroup; label: string; detail: string 
 
 /** How to use the lessons, shown on the Theory hub above the blocks. */
 export const THEORY_INTRO: string[] = [
-	'Use these lessons actively: pause at each example, choose a move or plan, then read the explanation. Rating ranges are rough guides, not prerequisites. The listed time is a reading estimate; exercises using your own games take longer.',
+	'Use these lessons actively: pause at each example, choose a move or plan, then read the explanation. The listed time is a reading estimate; exercises using your own games take longer.',
 	'General rules help you find candidates. They do not prove that a move works. Check legality, your opponent’s strongest reply and the resulting position. Study without an engine first, then use analysis to test your reasoning.',
 	'The player-inspired lessons are our own teaching material, not official methods or endorsements. Further reading provides background, not proof of every claim here.',
 ];
