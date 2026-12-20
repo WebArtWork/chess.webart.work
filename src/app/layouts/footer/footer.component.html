@@ -1,10 +1,12 @@
 <footer class="shrink-0 md:border-t md:border-line">
+	@if (nav.isHome()) {
 	<div
 		class="mx-auto hidden max-w-[72rem] gap-1 px-4 py-2 text-sm text-mute sm:px-6 md:flex md:items-center md:justify-between"
 	>
 		<p class="font-medium text-fg">{{ company().name }}</p>
 		<p>{{ 'Train your candidate move thinking.' | t }} &copy; {{ year }}</p>
 	</div>
+	}
 
 	<!-- Phones: the main navigation lives here, as a bar below the scrolling content. -->
 	<nav

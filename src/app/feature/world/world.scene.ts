@@ -1,4 +1,5 @@
 import type * as Three from 'three';
+import { loadModels, modelCopy, WorldModels } from './world.models';
 
 type ThreeModule = typeof Three;
 
@@ -77,6 +78,22 @@ export interface WorldScene {
 	startPuzzles(slug: string): void;
 	/** Puts a puzzle position on the table: whose side the visitor plays and whether they may move. */
 	showPosition(position: TablePosition): void;
+	/** Walking with a touch joystick: x to the right, y forward, each from -1 to 1. */
+	setMove(x: number, y: number): void;
+	/** The talk key (E) for touch and VR: talks to the keeper in front of you, or ends the talk. */
+	interact(): void;
+	/** The sit key (C) for touch: sits down at the table you stand at. */
+	sit(): void;
+	/** Turns the parchment page of the lesson being told. */
+	turnPage(direction: 1 | -1): void;
+	/** Stops walking (touch). */
+	pause(): void;
+	/** Whether this browser can show the temple in a VR headset (WebXR). */
+	vrSupported(): Promise<boolean>;
+	/** Starts the immersive VR session, as in Meta Quest. */
+	enterVR(): Promise<void>;
+	/** The lines of the panel that floats in front of the eyes in VR, where the page's own panels are not seen. */
+	setVrText(lines: string[]): void;
 	dispose(): void;
 }
 
@@ -99,6 +116,12 @@ interface WorldOptions {
 	onTable(slug: string | null): void;
 	/** C at a table: the page asks whether to play a game or solve puzzles. */
 	onSit(slug: string): void;
+	/** VR: a headset session started or ended. */
+	onVR(active: boolean): void;
+	/** VR: the controller chose what to do at a table, with no dialog to click. */
+	onVrSit(slug: string, kind: 'game' | 'puzzles'): void;
+	/** VR: a button for the puzzle or the game at the table: hint, next puzzle, or offer a draw. */
+	onVrAction(action: 'primary' | 'secondary'): void;
 	/** A move the visitor made in a puzzle; the page checks it and shows the next position. */
 	onPuzzleMove(from: string, to: string, promotion?: string): void;
 	/** A game at a table started, changed or ended (null). */
@@ -150,12 +173,19 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	camera.position.set(0, EYE, 5.6);
 	camera.rotation.order = 'YXZ';
 
-	const temple = buildTemple(THREE, scene, options);
+	// models from the GLBs that exist; the rest of the objects are drawn from code until theirs arrive
+	const models = await loadModels(THREE);
+	const temple = buildTemple(THREE, scene, options, models);
 	const held = new Set<string>();
 	const events = new AbortController();
 	const listener = { signal: events.signal };
 	let mode: WalkMode = 'paused';
 	let dragging = false;
+	/** The finger that turns the view, and where it was. */
+	let look: { id: number; x: number; y: number } | null = null;
+	/** On a phone there is no pointer lock: looking is by dragging, walking by the joystick. */
+	let touch = false;
+	const joystick = { x: 0, y: 0 };
 	let room: string | null = null;
 	let near: string | null = null;
 	let talking: string | null = null;
@@ -170,12 +200,15 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		if (mode === next) return;
 		held.clear();
 		dragging = false;
+		look = null;
+		joystick.x = joystick.y = 0;
 		mode = next;
 		options.onMode(mode);
 	};
 	const enter = () => {
 		canvas.focus({ preventScroll: true });
-		if (!canvas.requestPointerLock) {
+		touch = window.matchMedia('(pointer: coarse)').matches;
+		if (touch || !canvas.requestPointerLock) {
 			setMode('drag');
 			return;
 		}
@@ -194,6 +227,16 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	document.addEventListener('pointerlockerror', () => {
 		if (document.activeElement === canvas) setMode('drag');
 	}, listener);
+	const interact = () => {
+		if (mode === 'paused' || mode === 'game' || !near) return;
+		talk(talking === near ? null : near);
+	};
+	const sit = () => {
+		if (mode === 'paused' || mode === 'game' || !table) return;
+		setMode('paused');
+		if (document.pointerLockElement === canvas) document.exitPointerLock();
+		options.onSit(table);
+	};
 	window.addEventListener('keydown', (event) => {
 		if (mode === 'paused' || event.altKey || event.ctrlKey || event.metaKey) return;
 		if (mode === 'game') {
@@ -203,9 +246,7 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		// C sits down at the table for a game with the keeper
 		if (event.code === 'KeyC' && table && !event.repeat) {
 			event.preventDefault();
-			setMode('paused');
-			if (document.pointerLockElement === canvas) document.exitPointerLock();
-			options.onSit(table);
+			sit();
 			return;
 		}
 		if (MOVEMENT.includes(event.code)) {
@@ -216,22 +257,30 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		// E talks to the keeper in front of you; E again ends the talk
 		if (event.code === 'KeyE' && near && !event.repeat) {
 			event.preventDefault();
-			talk(talking === near ? null : near);
+			interact();
 		}
 	}, listener);
 	window.addEventListener('keyup', (event) => held.delete(event.code), listener);
 	window.addEventListener('blur', () => held.clear(), listener);
 	canvas.addEventListener('blur', () => {
-		if (mode === 'drag') setMode('paused');
+		if (mode === 'drag' && !touch && !xrActive) setMode('paused');
 	}, listener);
 	canvas.addEventListener('pointerdown', (event) => {
 		if (mode === 'game' && event.button === 0) {
-			pickSquare(event);
+			pickSquare(() => aimAtPointer(event));
 			return;
 		}
 		if (mode !== 'drag' || event.button !== 0) return;
 		dragging = true;
+		if (event.pointerType === 'touch') look = { id: event.pointerId, x: event.clientX, y: event.clientY };
 		canvas.setPointerCapture(event.pointerId);
+	}, listener);
+	// a finger has no mouse movement: its drag turns the view by how far it moved
+	canvas.addEventListener('pointermove', (event) => {
+		if (!look || look.id !== event.pointerId || mode !== 'drag') return;
+		turn((event.clientX - look.x) * 0.005, (event.clientY - look.y) * 0.005);
+		look.x = event.clientX;
+		look.y = event.clientY;
 	}, listener);
 	// the mouse wheel turns the pages of the parchment in the room you stand in
 	let wheel = 0;
@@ -244,12 +293,20 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		temple.turnPage(talking, Math.sign(wheel));
 		wheel = 0;
 	}, { signal: events.signal, passive: false });
-	canvas.addEventListener('lostpointercapture', () => (dragging = false), listener);
+	canvas.addEventListener('lostpointercapture', () => {
+		dragging = false;
+		look = null;
+	}, listener);
+	/** Turns the view; in VR the head turns it, so only the pitch-free yaw of the rig is ever touched. */
+	const turn = (yaw: number, pitch: number) => {
+		if (xrActive) return;
+		needsRender = true;
+		camera.rotation.y -= yaw;
+		camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - pitch, -1.45, 1.45);
+	};
 	document.addEventListener('mousemove', (event) => {
 		if (mode !== 'locked' && !dragging) return;
-		needsRender = true;
-		camera.rotation.y -= event.movementX * 0.0024;
-		camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - event.movementY * 0.0024, -1.45, 1.45);
+		turn(event.movementX * 0.0024, event.movementY * 0.0024);
 	}, listener);
 
 	let needsRender = true;
@@ -257,7 +314,7 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	let reframe: (() => void) | null = null;
 	const resize = () => {
 		const { clientWidth: width, clientHeight: height } = host;
-		if (!width || !height) return;
+		if (!width || !height || renderer.xr.isPresenting) return;
 		renderer.setSize(width, height);
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
@@ -279,9 +336,15 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		done?: () => void;
 	} | null = null;
 	const moveCamera = (position: Three.Vector3, rotation: Three.Quaternion, seconds: number, done?: () => void) => {
+		if (xrActive) {
+			// in a headset the head is the camera: the rig carries the visitor to the seat at once
+			placeRig(position, new THREE.Euler().setFromQuaternion(rotation, 'YXZ').y);
+			done?.();
+			return;
+		}
 		tween = { fromPosition: camera.position.clone(), toPosition: position, fromRotation: camera.quaternion.clone(), toRotation: rotation, t: 0, seconds, done };
 	};
-	const pieces = pieceFactory(THREE);
+	const pieces = pieceFactory(THREE, models);
 	const raycaster = new THREE.Raycaster();
 	const pointer = new THREE.Vector2();
 	let game: {
@@ -482,12 +545,16 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		}
 	};
 
-	const pickSquare = (event: PointerEvent) => {
-		if (!game || tween || game.over || game.draw === 'pending' || game.chess.isGameOver() || game.chess.turn() !== game.color) return;
-		if (game.kind === 'puzzle' && !game.interactive) return;
+	/** Aims the ray at the point of the canvas a pointer touches. */
+	const aimAtPointer = (event: PointerEvent) => {
 		const rect = canvas.getBoundingClientRect();
 		pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
 		raycaster.setFromCamera(pointer, camera);
+	};
+	const pickSquare = (aim: () => void) => {
+		if (!game || tween || game.over || game.draw === 'pending' || game.chess.isGameOver() || game.chess.turn() !== game.color) return;
+		if (game.kind === 'puzzle' && !game.interactive) return;
+		aim();
 		const hit = raycaster.intersectObject(game.spot.board, false)[0];
 		const square = hit ? squareFrom(hit.point, game) : null;
 		if (!square) return;
@@ -521,7 +588,7 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		if (!spot || game) return;
 		const { Chess } = await import('chess.js');
 		talk(null);
-		const standing = { position: camera.position.clone(), rotation: camera.rotation.clone() };
+		const standing = xrActive ? { position: headWorld().clone(), rotation: new THREE.Euler(0, headYaw(), 0, 'YXZ') } : { position: camera.position.clone(), rotation: camera.rotation.clone() };
 		setMode('game');
 		if (document.pointerLockElement === canvas) document.exitPointerLock();
 		const group = new THREE.Group();
@@ -533,8 +600,10 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		// the keeper walks round to the far side of the table
 		temple.sendKeeper(slug, spot.x + spot.side * 0.95, spot.z);
 		// the visitor sits on the near side and looks down at the board, framed between the page's panels
-		framed = spot;
-		applyView();
+		if (!xrActive) {
+			framed = spot;
+			applyView();
+		}
 		const seat = seatView(spot);
 		drawBoard();
 		report();
@@ -558,7 +627,7 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	 */
 	const applyView = () => {
 		const { clientWidth: width, clientHeight: height } = host;
-		if (!width || !height) return;
+		if (!width || !height || xrActive) return;
 		if (framed) {
 			const { top, bottom } = freeInsets(height);
 			const full = height + top + bottom;
@@ -631,13 +700,191 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		const rotation = new THREE.Quaternion().setFromEuler(entry.standing.rotation);
 		moveCamera(entry.standing.position, rotation, 0.9, () => {
 			scene.remove(entry.group, entry.marks);
-			camera.rotation.copy(entry.standing.rotation);
+			if (!xrActive) camera.rotation.copy(entry.standing.rotation);
 			framed = null;
 			applyView();
 			game = null;
 			options.onGame(null);
-			setMode('paused');
+			setMode(xrActive ? 'drag' : 'paused');
 		});
+	};
+
+	// ---------- VR: the camera rides on a rig, and the headset moves the camera inside it
+	const rig = new THREE.Group();
+	let xrActive = false;
+	const headPosition = new THREE.Vector3();
+	const headDirection = new THREE.Vector3();
+	const headWorld = () => headPosition.copy(camera.position).applyQuaternion(rig.quaternion).add(rig.position);
+	const headYaw = () => {
+		headDirection.set(0, 0, -1).applyQuaternion(camera.quaternion).applyQuaternion(rig.quaternion);
+		return Math.atan2(-headDirection.x, -headDirection.z);
+	};
+	/** Puts the rig so the head stands at a point on the floor, looking along a yaw. */
+	const placeRig = (position: Three.Vector3, yaw: number) => {
+		const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+		rig.rotation.y = yaw - Math.atan2(-forward.x, -forward.z);
+		const offset = new THREE.Vector3(camera.position.x, 0, camera.position.z).applyAxisAngle(new THREE.Vector3(0, 1, 0), rig.rotation.y);
+		rig.position.set(position.x - offset.x, rig.position.y, position.z - offset.z);
+	};
+	/** Turns the rig about the head, so a snap turn does not swing the visitor sideways. */
+	const turnRig = (angle: number) => {
+		const before = headWorld().clone();
+		rig.rotation.y += angle;
+		const after = headWorld();
+		rig.position.x += before.x - after.x;
+		rig.position.z += before.z - after.z;
+	};
+	/** Where the visitor stands, which is the head in VR. */
+	const standingAt = () => (xrActive ? headWorld() : camera.position);
+
+	// the controllers: a ray each, which picks squares on the board
+	const controllers = [0, 1].map((index) => {
+		const controller = renderer.xr.getController(index);
+		const line = new THREE.Line(
+			new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -2.5)]),
+			new THREE.LineBasicMaterial({ color: 0xf3d5a0 }),
+		);
+		controller.add(line);
+		controller.addEventListener('selectstart', () => {
+			if (!xrActive || mode !== 'game') return;
+			pickSquare(() => {
+				const matrix = new THREE.Matrix4().extractRotation(controller.matrixWorld);
+				raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+				raycaster.ray.direction.set(0, 0, -1).applyMatrix4(matrix);
+			});
+		});
+		rig.add(controller);
+		return { controller, line };
+	});
+
+	// the panel in front of the eyes: the page's panels are not seen in a headset
+	const hudCanvas = document.createElement('canvas');
+	hudCanvas.width = 1024;
+	hudCanvas.height = 384;
+	const hudTexture = new THREE.CanvasTexture(hudCanvas);
+	hudTexture.colorSpace = THREE.SRGBColorSpace;
+	const hud = new THREE.Mesh(
+		new THREE.PlaneGeometry(0.96, 0.36),
+		new THREE.MeshBasicMaterial({ map: hudTexture, transparent: true, depthTest: false, fog: false }),
+	);
+	hud.position.set(0, -0.32, -1.2);
+	hud.renderOrder = 999;
+	hud.visible = false;
+	camera.add(hud);
+	let hudLines: string[] = [];
+	const drawHud = () => {
+		const g = hudCanvas.getContext('2d');
+		if (!g) return;
+		g.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+		g.fillStyle = 'rgba(39, 27, 21, 0.9)';
+		g.strokeStyle = '#ac8659';
+		g.lineWidth = 4;
+		g.beginPath();
+		g.roundRect(4, 4, hudCanvas.width - 8, hudCanvas.height - 8, 28);
+		g.fill();
+		g.stroke();
+		g.textAlign = 'center';
+		g.textBaseline = 'middle';
+		const size = hudLines.length > 4 ? 34 : 40;
+		const step = size * 1.35;
+		const top = hudCanvas.height / 2 - ((hudLines.length - 1) * step) / 2;
+		hudLines.forEach((line, index) => {
+			g.font = `${index === 0 ? '600 ' : ''}${size}px serif`;
+			g.fillStyle = index === 0 ? '#f5e8cf' : '#f3d5a0';
+			g.fillText(line, hudCanvas.width / 2, top + index * step, hudCanvas.width - 60);
+		});
+		hudTexture.needsUpdate = true;
+	};
+	const buttonsDown = new Map<string, boolean>();
+	let snapped = false;
+	/** The controllers' sticks walk and turn; their buttons do what E, C and the page's buttons do. */
+	const readControllers = () => {
+		const session = renderer.xr.getSession();
+		if (!session) return;
+		let moveX = 0;
+		let moveY = 0;
+		for (const source of session.inputSources) {
+			const pad = source.gamepad;
+			if (!pad || (source.handedness !== 'left' && source.handedness !== 'right')) continue;
+			const stickX = pad.axes[2] ?? pad.axes[0] ?? 0;
+			const stickY = pad.axes[3] ?? pad.axes[1] ?? 0;
+			if (source.handedness === 'left') {
+				if (Math.hypot(stickX, stickY) > 0.18) {
+					moveX = stickX;
+					moveY = -stickY;
+				}
+			} else if (Math.abs(stickX) > 0.7) {
+				// a snap turn per flick, to be easy on the stomach
+				if (!snapped && mode !== 'game') turnRig(-Math.sign(stickX) * THREE.MathUtils.degToRad(30));
+				snapped = true;
+			} else if (Math.abs(stickX) < 0.3) snapped = false;
+			// xr-standard: 4 is A or X, 5 is B or Y
+			([[4, 'a'], [5, 'b']] as const).forEach(([index, name]) => {
+				const key = `${source.handedness}-${name}`;
+				const down = !!pad.buttons[index]?.pressed;
+				if (down && !buttonsDown.get(key)) pressed(source.handedness as 'left' | 'right', name);
+				buttonsDown.set(key, down);
+			});
+		}
+		joystick.x = moveX;
+		joystick.y = moveY;
+	};
+	const pressed = (hand: 'left' | 'right', name: 'a' | 'b') => {
+		if (hand === 'right' && name === 'a') {
+			if (mode === 'game') options.onVrAction('primary');
+			else interact();
+		} else if (hand === 'right' && name === 'b') {
+			if (mode === 'game') leaveGame();
+			else if (table) options.onVrSit(table, 'puzzles');
+		} else if (hand === 'left' && name === 'a') {
+			if (mode === 'game') options.onVrAction('secondary');
+			else if (talking && room === talking) temple.turnPage(talking, 1);
+		} else if (hand === 'left' && name === 'b') {
+			if (mode !== 'game' && table) options.onVrSit(table, 'game');
+		}
+	};
+	renderer.xr.addEventListener('sessionstart', () => {
+		const floorless = renderer.xr.getSession()?.enabledFeatures?.includes('local-floor') === false;
+		xrActive = true;
+		const { x, z } = camera.position;
+		const yaw = camera.rotation.y;
+		camera.clearViewOffset();
+		framed = null;
+		camera.position.set(0, 0, 0);
+		camera.rotation.set(0, 0, 0);
+		rig.position.set(x, floorless ? EYE : 0, z);
+		rig.rotation.set(0, yaw, 0);
+		rig.add(camera);
+		scene.add(rig);
+		hud.visible = true;
+		drawHud();
+		talk(null);
+		setMode('drag');
+		options.onVR(true);
+	});
+	renderer.xr.addEventListener('sessionend', () => {
+		if (!xrActive) return;
+		const at = headWorld().clone();
+		const yaw = headYaw();
+		xrActive = false;
+		rig.remove(camera);
+		scene.remove(rig);
+		hud.visible = false;
+		camera.position.set(at.x, EYE, at.z);
+		camera.rotation.set(0, yaw, 0);
+		const entry = game;
+		if (entry) leaveGame();
+		setMode('paused');
+		options.onVR(false);
+		resize();
+	});
+	const vrSupported = async () => !!navigator.xr && (await navigator.xr.isSessionSupported('immersive-vr').catch(() => false));
+	const enterVR = async () => {
+		if (xrActive || !navigator.xr || mode === 'game') return;
+		renderer.xr.enabled = true;
+		renderer.xr.setReferenceSpaceType('local-floor');
+		const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+		await renderer.xr.setSession(session);
 	};
 
 	let previous = 0;
@@ -645,30 +892,35 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		const dt = Math.min((time - previous) / 1000, 0.05);
 		previous = time;
 		const walking = mode !== 'game' && !tween;
-		const forward = walking ? Number(held.has('KeyW')) - Number(held.has('KeyS')) : 0;
-		const right = walking ? Number(held.has('KeyD')) - Number(held.has('KeyA')) : 0;
-		const { x, z } = camera.position;
+		if (xrActive) readControllers();
+		const forward = walking ? Math.max(-1, Math.min(1, Number(held.has('KeyW')) - Number(held.has('KeyS')) + joystick.y)) : 0;
+		const right = walking ? Math.max(-1, Math.min(1, Number(held.has('KeyD')) - Number(held.has('KeyA')) + joystick.x)) : 0;
+		const { x, z } = standingAt();
 		if (forward || right) {
 			needsRender = true;
-			const yaw = camera.rotation.y;
-			const travel = (SPEED * dt) / Math.hypot(forward, right);
+			const yaw = xrActive ? headYaw() : camera.rotation.y;
+			// the keys give a full step, a joystick or a stick as much as it is pushed
+			const length = Math.hypot(forward, right);
+			const travel = (SPEED * dt * Math.min(1, length)) / length;
 			const dx = (right * Math.cos(yaw) - forward * Math.sin(yaw)) * travel;
 			const dz = (-forward * Math.cos(yaw) - right * Math.sin(yaw)) * travel;
+			const mover = xrActive ? rig.position : camera.position;
 			// Test axes independently so walking at an angle slides along the stone.
-			if (!temple.blocked(x + dx, z)) camera.position.x += dx;
-			if (!temple.blocked(camera.position.x, z + dz)) camera.position.z += dz;
+			if (!temple.blocked(x + dx, z)) mover.x += dx;
+			if (!temple.blocked(standingAt().x, z + dz)) mover.z += dz;
 		}
-		const nextRoom = temple.roomAt(camera.position.x, camera.position.z);
+		const here = standingAt();
+		const nextRoom = temple.roomAt(here.x, here.z);
 		if (room !== nextRoom) {
 			room = nextRoom;
 			options.onRoom(room);
 		}
-		const nextNear = temple.keeperNear(camera.position.x, camera.position.z);
+		const nextNear = temple.keeperNear(here.x, here.z);
 		if (near !== nextNear) {
 			near = nextNear;
 			options.onNear(near);
 		}
-		const nextTable = mode === 'game' ? null : temple.tableNear(camera.position.x, camera.position.z);
+		const nextTable = mode === 'game' ? null : temple.tableNear(here.x, here.z);
 		if (table !== nextTable) {
 			table = nextTable;
 			options.onTable(table);
@@ -685,7 +937,7 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 			}
 		}
 		// the keepers breathe and turn, so the hall is drawn every frame
-		temple.animate(time / 1000, dt, camera.position, talking);
+		temple.animate(time / 1000, dt, here, talking);
 		renderer.render(scene, camera);
 		needsRender = false;
 	});
@@ -702,6 +954,26 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 			insets = { top, bottom };
 			reframe?.();
 		},
+		setMove(x, y) {
+			if (touch && mode === 'drag') {
+				joystick.x = x;
+				joystick.y = y;
+			}
+		},
+		interact,
+		sit,
+		turnPage(direction) {
+			if (talking && room === talking && mode !== 'game') temple.turnPage(talking, direction);
+		},
+		pause() {
+			if (mode === 'drag') setMode('paused');
+		},
+		vrSupported,
+		enterVR,
+		setVrText(lines) {
+			hudLines = lines;
+			if (xrActive) drawHud();
+		},
 		offerDraw: () => void offerDraw(),
 		startGame: (slug) => void startGame(slug, 'game'),
 		startPuzzles: (slug) => void startGame(slug, 'puzzle'),
@@ -709,6 +981,14 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		dispose() {
 			pieces.dispose();
 			events.abort();
+			renderer.xr.getSession()?.end().catch(() => undefined);
+			controllers.forEach(({ line }) => {
+				line.geometry.dispose();
+				(line.material as Three.Material).dispose();
+			});
+			hud.geometry.dispose();
+			(hud.material as Three.Material).dispose();
+			hudTexture.dispose();
 			if (document.pointerLockElement === canvas) document.exitPointerLock();
 			observer.disconnect();
 			renderer.setAnimationLoop(null);
@@ -719,7 +999,7 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	};
 }
 
-function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptions) {
+function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptions, models: WorldModels) {
 	const rows = Math.ceil(options.lessons.length / 2);
 	const back = -rows * BAY;
 	const middle = (FRONT + back) / 2;
@@ -848,30 +1128,44 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 		scene.add(root);
 		const body = new THREE.Group();
 		root.add(body);
-		mesh(chiton, cloth, 0, 0, 0, body);
-		// the coloured cloak over one shoulder, in the colour of the room
-		const cloak = mesh(sash, accent, 0.04, 1.0, 0.2, body);
-		cloak.rotation.z = 0.45;
-		const neck = new THREE.Group();
-		neck.position.y = 1.52;
-		body.add(neck);
-		mesh(face, skin, 0, 0.15, 0, neck);
-		mesh(hair, grey, 0, 0.17, -0.015, neck);
-		const chin = mesh(beard, grey, 0, 0.02, 0.07, neck);
-		chin.rotation.x = Math.PI;
-		const shoulder = (sideX: number) => {
-			const joint = new THREE.Group();
-			joint.position.set(sideX * 0.24, 1.4, 0);
-			body.add(joint);
-			mesh(sleeve, cloth, 0, -0.28, 0, joint);
-			mesh(hand, skin, 0, -0.58, 0, joint);
-			return joint;
-		};
-		const left = shoulder(-1);
-		const right = shoulder(1);
-		// a scroll of the lesson in the left hand
-		const held = mesh(scroll, parchment, 0, -0.6, 0.06, left);
-		held.rotation.x = Math.PI / 2;
+		const sage = modelCopy(models, 'characters/keeper-sage');
+		let neck: Three.Object3D;
+		let left: Three.Object3D;
+		let right: Three.Object3D;
+		if (sage) {
+			// the model's nodes head, arm-left and arm-right keep the breathing and the gestures; its sash takes the room's colour
+			body.add(sage);
+			neck = sage.getObjectByName('head') ?? new THREE.Group();
+			left = sage.getObjectByName('arm-left') ?? new THREE.Group();
+			right = sage.getObjectByName('arm-right') ?? new THREE.Group();
+			const sashMesh = sage.getObjectByName('sash') as Three.Mesh | undefined;
+			if (sashMesh) sashMesh.material = accent;
+		} else {
+			mesh(chiton, cloth, 0, 0, 0, body);
+			// the coloured cloak over one shoulder, in the colour of the room
+			const cloak = mesh(sash, accent, 0.04, 1.0, 0.2, body);
+			cloak.rotation.z = 0.45;
+			neck = new THREE.Group();
+			neck.position.y = 1.52;
+			body.add(neck);
+			mesh(face, skin, 0, 0.15, 0, neck);
+			mesh(hair, grey, 0, 0.17, -0.015, neck);
+			const chin = mesh(beard, grey, 0, 0.02, 0.07, neck);
+			chin.rotation.x = Math.PI;
+			const shoulder = (sideX: number) => {
+				const joint = new THREE.Group();
+				joint.position.set(sideX * 0.24, 1.4, 0);
+				body.add(joint);
+				mesh(sleeve, cloth, 0, -0.28, 0, joint);
+				mesh(hand, skin, 0, -0.58, 0, joint);
+				return joint;
+			};
+			left = shoulder(-1);
+			right = shoulder(1);
+			// a scroll of the lesson in the left hand
+			const held = mesh(scroll, parchment, 0, -0.6, 0.06, left);
+			held.rotation.x = Math.PI / 2;
+		}
 		walls.push({ x, z, width: 0.7, depth: 0.7 });
 		keepers.push({ slug, root, body, neck, left, right, x, z, yaw, facing: yaw, phase: keepers.length * 1.7, home: { x, z }, goal: null });
 	};
@@ -907,9 +1201,11 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 	for (const item of [wax, dish, wick, tongue, fires.warm.flame, fires.blue.flame]) resources.add(item);
 	const candles = new Map<string, { read: Candle; solved: Candle }>();
 	const candle = (x: number, z: number, fire: keyof typeof fires): Candle => {
-		mesh(dish, gold, x, LEDGE + 0.02, z);
-		mesh(wax, candleWax, x, LEDGE + 0.19, z);
-		mesh(wick, soot, x, LEDGE + 0.36, z);
+		if (!place('props/candle-dish', x, LEDGE, z)) {
+			mesh(dish, gold, x, LEDGE + 0.02, z);
+			mesh(wax, candleWax, x, LEDGE + 0.19, z);
+			mesh(wick, soot, x, LEDGE + 0.36, z);
+		}
 		// the flame and its glow are hidden until the candle is lit
 		const lit = new THREE.Group();
 		lit.position.set(x, LEDGE + 0.43, z);
@@ -922,12 +1218,22 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 		return { lit, tip, glow, phase: Math.random() * 10 };
 	};
 
+	/** Puts the model of a slot where its placeholder stood, or says there is none. */
+	const place = (id: string, x: number, y: number, z: number) => {
+		const copy = modelCopy(models, id);
+		if (!copy) return false;
+		copy.position.set(x, y, z);
+		scene.add(copy);
+		return true;
+	};
 	const column = (x: number, z: number) => {
-		box(shadowStone, x, 0.1, z, 0.78, 0.2, 0.78);
-		box(marble, x, 0.24, z, 0.66, 0.16, 0.66);
-		mesh(fluted, marble, x, 2.45, z);
-		box(marble, x, 4.65, z, 0.67, 0.2, 0.67);
-		box(ivory, x, 4.81, z, 0.8, 0.15, 0.8);
+		if (!place('architecture/column-doric', x, 0, z)) {
+			box(shadowStone, x, 0.1, z, 0.78, 0.2, 0.78);
+			box(marble, x, 0.24, z, 0.66, 0.16, 0.66);
+			mesh(fluted, marble, x, 2.45, z);
+			box(marble, x, 4.65, z, 0.67, 0.2, 0.67);
+			box(ivory, x, 4.81, z, 0.8, 0.15, 0.8);
+		}
 		walls.push({ x, z, width: 0.78, depth: 0.78 });
 	};
 	const boardTexture = document.createElement('canvas');
@@ -1028,9 +1334,11 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 			scrolls.set(lesson.slug, { mesh: wallPlaque, map: (wallPlaque.material as Three.MeshStandardMaterial).map! });
 			// the board table stands in the middle of the room
 			const tableX = centerX;
-			box(shadowStone, tableX, 0.1, z, 1.34, 0.2, 1.34);
-			box(marble, tableX, 0.54, z, 0.86, 0.94, 0.86);
-			box(dark, tableX, 1.025, z, 1.21, 0.1, 1.21);
+			if (!place('furniture/chess-table', tableX, 0, z)) {
+				box(shadowStone, tableX, 0.1, z, 1.34, 0.2, 1.34);
+				box(marble, tableX, 0.54, z, 0.86, 0.94, 0.86);
+				box(dark, tableX, 1.025, z, 1.21, 0.1, 1.21);
+			}
 			walls.push({ x: tableX, z, width: 1.34, depth: 1.34 });
 			const board = mesh(plane, squares, tableX, 1.077, z);
 			board.rotation.x = -Math.PI / 2;
@@ -1040,7 +1348,7 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 			for (const offset of [-(BAY / 2 - 0.9), BAY / 2 - 0.9]) {
 				const urnX = outerX - side * 0.53;
 				box(marble, urnX, 0.24, z + offset, 0.68, 0.48, 0.68);
-				mesh(urn, red, urnX, 0.48, z + offset);
+				if (!place('props/urn', urnX, 0.48, z + offset)) mesh(urn, red, urnX, 0.48, z + offset);
 				walls.push({ x: urnX, z: z + offset, width: 0.68, depth: 0.68 });
 			}
 			// the keeper waits on the other side of the table, facing the door
@@ -1202,9 +1510,9 @@ interface Keeper {
 	slug: string;
 	root: Three.Group;
 	body: Three.Group;
-	neck: Three.Group;
-	left: Three.Group;
-	right: Three.Group;
+	neck: Three.Object3D;
+	left: Three.Object3D;
+	right: Three.Object3D;
 	x: number;
 	z: number;
 	/** Facing the door when nobody is near. */
@@ -1247,7 +1555,7 @@ interface TableSpot {
  * Staunton pieces for the table boards, turned on a lathe and sized to their squares, plus the flat
  * marks for the last move, the picked piece and its legal squares.
  */
-function pieceFactory(THREE: ThreeModule) {
+function pieceFactory(THREE: ThreeModule, models: WorldModels) {
 	const scale = SQUARE * 1.05;
 	const resources: (Three.BufferGeometry | Three.Material)[] = [];
 	const turned = (points: number[][]) => {
@@ -1318,6 +1626,7 @@ function pieceFactory(THREE: ThreeModule) {
 	knight.scale(scale, scale, scale);
 	resources.push(knight);
 	shapes['n'].push(knight);
+	const NAMES: Record<string, string> = { p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king' };
 	const colours = {
 		w: new THREE.MeshStandardMaterial({ color: 0xf4ecdc, roughness: 0.35 }),
 		b: new THREE.MeshStandardMaterial({ color: 0x2a2624, roughness: 0.35 }),
@@ -1342,6 +1651,19 @@ function pieceFactory(THREE: ThreeModule) {
 	return {
 		make(type: string, color: 'w' | 'b') {
 			const group = new THREE.Group();
+			const model = modelCopy(models, `pieces/chess-${NAMES[type] ?? 'pawn'}`);
+			if (model) {
+				// one light material per piece; black is the same model tinted dark
+				model.traverse((node) => {
+					const part = node as Three.Mesh;
+					if (!part.isMesh) return;
+					const tinted = (part.material as Three.MeshStandardMaterial).clone();
+					if (color === 'b') tinted.color.multiply(new THREE.Color(0x3a3532));
+					part.material = tinted;
+				});
+				group.add(model);
+				return group;
+			}
 			for (const shape of shapes[type] ?? shapes['p']) group.add(new THREE.Mesh(shape, colours[color]));
 			for (const shape of gilded[type] ?? []) group.add(new THREE.Mesh(shape, gold));
 			if (type === 'b') group.add(new THREE.Mesh(slit, colours[color === 'w' ? 'b' : 'w']));

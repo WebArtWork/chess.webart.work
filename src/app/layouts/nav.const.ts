@@ -10,11 +10,11 @@ export interface NavLink {
 
 /**
  * Each link opens a hub; every mode page sits under its hub's path, so the prefix match marks it.
- * Online gathers playing with people: tournaments, classes and friends.
+ * Library holds the theory lessons, the games and the analysis board. Online gathers playing with people: tournaments, classes and friends.
  */
 export const NAV_LINKS: NavLink[] = [
-	{ label: 'Theory', path: '/theory', icon: 'study' },
-	{ label: 'Library', path: '/library', icon: 'library' },
+	{ label: 'Library', path: '/library', icon: 'library', matches: ['/library', '/theory'] },
 	{ label: 'Practice', path: '/practice', icon: 'play' },
-	{ label: 'Online', path: '/online', icon: 'users', matches: ['/online', '/world', '/tournament', '/classes', '/class', '/lesson'] },
+	{ label: 'Online', path: '/online', icon: 'users', matches: ['/online', '/tournament', '/classes', '/class', '/lesson'] },
+	{ label: 'World', path: '/world', icon: 'globe' },
 ];
