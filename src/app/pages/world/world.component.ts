@@ -1,7 +1,8 @@
+import { DOCUMENT } from '@angular/common';
 import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, NgZone, signal, untracked, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { IconComponent } from '../../components/icon/icon.component';
-import { I18nService } from '../../feature/i18n/i18n.service';
+import { I18nService, I18nVars } from '../../feature/i18n/i18n.service';
 import { TPipe } from '../../feature/i18n/t.pipe';
 import { THEORY_CATALOG, THEORY_GROUPS } from '../../feature/theory/theory.catalog';
 import { TheoryProgressService } from '../../feature/theory/theory-progress.service';
@@ -140,6 +141,24 @@ export class WorldComponent {
 	private _rankUpTimer: ReturnType<typeof setTimeout> | null = null;
 	/** The settings window, opened by the gear. */
 	protected readonly settingsOpen = signal(false);
+	private readonly _i18n = inject(I18nService);
+	private readonly _document = inject(DOCUMENT);
+	private readonly _section = viewChild.required<ElementRef<HTMLElement>>('section');
+	/** The World fills the screen, without the app's top bar and footer. */
+	protected readonly full = signal(false);
+	/** A phone or a tablet: walking by a thumb joystick, buttons instead of keys. */
+	protected readonly touch = signal(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+	/** The browser can show the temple in a VR headset. */
+	protected readonly vrReady = signal(false);
+	/** The headset is on: the page is not seen, and the panel floats in front of the eyes. */
+	protected readonly vr = signal(false);
+	/** The height of the card at the bottom, so the touch controls sit above it. */
+	protected readonly cardHeight = signal(0);
+	/** The thumb joystick: how far it is pushed, each from -1 to 1. */
+	protected readonly joy = signal({ x: 0, y: 0 });
+	private _joyId: number | null = null;
+	/** What the floating panel in VR says: where you are, what the buttons do. */
+	protected readonly vrLines = computed(() => this._vrLines());
 
 	constructor() {
 		const i18n = inject(I18nService);
@@ -159,6 +178,7 @@ export class WorldComponent {
 				// the header's own content, not its fading background below it
 				const top = Math.max(0, ...[...header.children].map((child) => child.getBoundingClientRect().bottom - box.top));
 				const bottom = Math.max(0, box.bottom - card.getBoundingClientRect().top);
+				this.cardHeight.set(Math.round(bottom));
 				this._scene?.setInsets(Math.round(top + 8), Math.round(bottom + 8));
 			};
 			const observer = new ResizeObserver(measure);
@@ -176,6 +196,12 @@ export class WorldComponent {
 					this._scene?.setRoomProgress(card.slug, room.read, room.solved >= ROOM_PUZZLES);
 				}
 			});
+		});
+		// in VR the page is not seen: its state goes onto the panel in front of the eyes
+		effect(() => {
+			const lines = this.vrLines();
+			if (!this._sceneReady()) return;
+			untracked(() => this._scene?.setVrText(lines));
 		});
 		// the puzzle's position goes onto the table whenever it changes
 		effect(() => {
@@ -195,6 +221,15 @@ export class WorldComponent {
 		});
 		const zone = inject(NgZone);
 		const destroyRef = inject(DestroyRef);
+		// Esc leaves the browser's full screen: the page follows
+		const onFullscreenChange = () => {
+			if (!this._document.fullscreenElement && this.full()) this.full.set(false);
+		};
+		this._document.addEventListener('fullscreenchange', onFullscreenChange);
+		destroyRef.onDestroy(() => {
+			this._document.removeEventListener('fullscreenchange', onFullscreenChange);
+			if (this._document.fullscreenElement) void this._document.exitFullscreen().catch(() => undefined);
+		});
 		destroyRef.onDestroy(() => {
 			this._scene?.dispose();
 			this.run()?.dispose();
@@ -225,6 +260,13 @@ export class WorldComponent {
 					onRead: (slug) => zone.run(() => this._markRead(slug)),
 					onTable: (slug) => zone.run(() => this.table.set(slug)),
 					onSit: (slug) => zone.run(() => this.sitAt.set(slug)),
+					onVR: (active) => zone.run(() => this.vr.set(active)),
+					onVrSit: (slug, kind) =>
+						zone.run(() => {
+							this.sitAt.set(slug);
+							this.sit(kind);
+						}),
+					onVrAction: (action) => zone.run(() => this._vrAction(action)),
 					onPuzzleMove: (from, to, promotion) => zone.run(() => this.run()?.submit(from, to, promotion)),
 					onGame: (state) =>
 						zone.run(() => {
@@ -243,6 +285,7 @@ export class WorldComponent {
 				else {
 					this._scene = created;
 					zone.run(() => this._sceneReady.set(true));
+					void created.vrSupported().then((supported) => zone.run(() => this.vrReady.set(supported)));
 				}
 			} catch (error) {
 				console.error('Could not open the World.', error);
@@ -423,6 +466,136 @@ export class WorldComponent {
 
 	protected enter(): void {
 		this._scene?.enter();
+	}
+
+	/**
+	 * Full screen: the section covers the page, and the browser's own full screen goes on top where it
+	 * exists (not on iPhone, where the cover alone still hides the top bar).
+	 */
+	protected toggleFull(): void {
+		const on = !this.full();
+		this.full.set(on);
+		if (on) this._section().nativeElement.requestFullscreen?.().catch(() => undefined);
+		else if (this._document.fullscreenElement) void this._document.exitFullscreen().catch(() => undefined);
+	}
+
+	protected enterVR(): void {
+		this._scene?.enterVR().catch((error) => console.error('Could not start VR.', error));
+	}
+
+	/** The talk key for a thumb. */
+	protected interact(): void {
+		this._scene?.interact();
+	}
+
+	/** The sit key for a thumb. */
+	protected sitDown(): void {
+		this._scene?.sit();
+	}
+
+	protected turnPage(direction: 1 | -1): void {
+		this._scene?.turnPage(direction);
+	}
+
+	protected pause(): void {
+		this._scene?.pause();
+	}
+
+	protected joyDown(event: PointerEvent): void {
+		this._joyId = event.pointerId;
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		this.joyMove(event);
+	}
+
+	protected joyMove(event: PointerEvent): void {
+		if (event.pointerId !== this._joyId) return;
+		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		let x = (event.clientX - (box.left + box.width / 2)) / (box.width / 2);
+		let y = -(event.clientY - (box.top + box.height / 2)) / (box.height / 2);
+		const length = Math.hypot(x, y);
+		if (length > 1) {
+			x /= length;
+			y /= length;
+		}
+		this.joy.set({ x, y });
+		// a small dead zone, so a resting thumb does not drift
+		this._scene?.setMove(length < 0.12 ? 0 : x, length < 0.12 ? 0 : y);
+	}
+
+	protected joyUp(event: PointerEvent): void {
+		if (event.pointerId !== this._joyId) return;
+		this._joyId = null;
+		this.joy.set({ x: 0, y: 0 });
+		this._scene?.setMove(0, 0);
+	}
+
+	/** VR: A and X at the table, as the buttons on the page do. */
+	private _vrAction(action: 'primary' | 'secondary'): void {
+		const set = this.puzzles();
+		if (set) {
+			if (action === 'primary') {
+				if (set.state === 'solving') this.takeHint();
+				else if (set.state === 'solved' || set.state === 'missed') this.nextPuzzle();
+			} else if (set.state === 'solving') this.nextPuzzle();
+			return;
+		}
+		if (action === 'primary' && this.game()?.canOfferDraw) this.offerDraw();
+	}
+
+	private _vrLines(): string[] {
+		const t = (text: string, vars?: I18nVars) => this._i18n.t(text, vars);
+		const set = this.puzzles();
+		const played = this.game();
+		if (set) {
+			const state =
+				set.state === 'loading'
+					? t('Setting up the position…')
+					: set.state === 'failed'
+						? t('Could not load the puzzles')
+						: set.state === 'solved'
+							? t('Solved!')
+							: set.state === 'missed'
+								? set.answer
+									? t('Not this time. The move was {move}', { move: set.answer })
+									: t('Not this time')
+								: t(this.run()?.puzzle?.side === 'white' ? 'White to move: find the best move' : 'Black to move: find the best move');
+			const lines = [t('Puzzles: {topic}', { topic: t(set.title) }), state];
+			const hint = this.clue();
+			if (set.state === 'solving' && set.clues && hint) {
+				lines.push(`${t('Idea:')} ${hint.ideas.map((idea) => t(idea)).join(' · ')}`);
+				if (set.clues > 1) lines.push(t('{piece} on {square}, ringed in orange', { piece: t(hint.piece), square: hint.from }));
+			}
+			lines.push(t(set.state === 'solving' ? 'Trigger: move a piece · A: hint · X: skip · B: stand up' : set.state === 'solved' || set.state === 'missed' ? 'A: next puzzle · B: stand up' : 'B: stand up'));
+			return lines;
+		}
+		if (played) {
+			const name = this.opponent();
+			const turn =
+				played.turn === 'over'
+					? played.result === 'win'
+						? t('You won!')
+						: played.result === 'loss'
+							? t(played.reason === 'resigned' ? 'You gave up the game' : '{name} won', { name })
+							: t(played.reason === 'agreed' ? 'Draw agreed' : 'Draw')
+					: played.turn === 'keeper'
+						? t('{name} is thinking…', { name })
+						: played.draw === 'pending'
+							? t('{name} is thinking about your draw offer…', { name })
+							: played.draw === 'declined'
+								? t('{name} declined the draw. Your move', { name })
+								: t(played.check ? 'Check! Your move' : 'Your move: point at a piece, then its square');
+			return [
+				t(played.color === 'w' ? 'You play White against {name}' : 'You play Black against {name}', { name }),
+				turn,
+				t(played.turn === 'over' ? 'B: stand up' : 'Trigger: move a piece · A: offer a draw · B: stand up'),
+			];
+		}
+		const lines = [this.room() ? t(this.room()!.title) : t('Temple of chess')];
+		const near = this.near();
+		if (this.table()) lines.push(t('B: solve puzzles · Y: play a game'));
+		if (near) lines.push(t(this.speech()?.slug === near ? 'A: end the talk · X: next page' : 'A: talk to the keeper'));
+		lines.push(t('Left stick: walk · Right stick: turn'));
+		return lines;
 	}
 }
 

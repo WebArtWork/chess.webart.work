@@ -52,6 +52,11 @@
 								"output": "/"
 							},
 							{
+								"glob": "assetra.json",
+								"input": ".",
+								"output": "/"
+							},
+							{
 								"glob": "**/*.json",
 								"input": "src/data/game/app",
 								"output": "/game/"

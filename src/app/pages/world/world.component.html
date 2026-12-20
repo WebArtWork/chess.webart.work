@@ -1,4 +1,4 @@
-<section class="relative h-full min-h-[24rem] w-full overflow-hidden bg-[#30241e] text-[#f5e8cf]">
+<section #section class="h-full min-h-[24rem] w-full overflow-hidden bg-[#30241e] text-[#f5e8cf]" [class.relative]="!full()" [class.fixed]="full()" [class.inset-0]="full()" [class.z-50]="full()" [class.h-dvh]="full()">
 	<div #host class="absolute inset-0" role="group" [attr.aria-label]="'Greek temple with {count} theory rooms' | t: { count }"></div>
 
 	<header #header class="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-4 bg-linear-to-b from-[#1c130e]/95 via-[#231914]/65 to-transparent p-4 pb-12 sm:p-6 sm:pb-14">
@@ -37,6 +37,18 @@
 		</div>
 		@if (mode() !== 'locked') {
 			<nav class="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
+				@if (vrReady() && !seated()) {
+					<button type="button" class="rounded-md border border-[#e7c795] bg-[#51382b]/90 px-3 py-2 text-xs font-bold text-[#f5e8cf] hover:bg-[#6a4a38] focus-visible:outline-2 focus-visible:outline-[#e7c795]" (click)="enterVR()">{{ 'Enter VR' | t }}</button>
+				}
+				<button type="button" class="grid size-9 place-items-center rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 text-[#f5e8cf] hover:bg-[#51382b] focus-visible:outline-2 focus-visible:outline-[#e7c795]" [attr.aria-label]="(full() ? 'Exit full screen' : 'Full screen') | t" [attr.aria-pressed]="full()" (click)="toggleFull()">
+					<svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						@if (full()) {
+							<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+						} @else {
+							<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+						}
+					</svg>
+				</button>
 				<button type="button" class="grid size-9 place-items-center rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 text-[#f5e8cf] hover:bg-[#51382b] focus-visible:outline-2 focus-visible:outline-[#e7c795]" [attr.aria-label]="'World settings' | t" [attr.aria-expanded]="settingsOpen()" (click)="settingsOpen.set(!settingsOpen())">
 					<app-icon name="settings" />
 				</button>
@@ -124,6 +136,31 @@
 		@if (mode() === 'locked') {
 			<span class="pointer-events-none absolute top-1/2 left-1/2 size-1.5 -translate-1/2 rounded-full bg-[#f5e8cf] ring-1 ring-[#30241e]/60" aria-hidden="true"></span>
 		}
+		@if (touch() && mode() === 'drag' && !seated()) {
+			<!-- phones: a thumb joystick to walk, buttons for what E and C do; a finger drag on the view turns it -->
+			<div class="pointer-events-none absolute inset-x-0 z-10 flex items-end justify-between gap-3 px-4 sm:px-6" [style.bottom.px]="cardHeight() + 12">
+				<div class="pointer-events-auto size-28 shrink-0 touch-none rounded-full border border-[#ac8659]/70 bg-[#271b15]/60 select-none" role="application" [attr.aria-label]="'Walking joystick' | t" (pointerdown)="joyDown($event)" (pointermove)="joyMove($event)" (pointerup)="joyUp($event)" (pointercancel)="joyUp($event)">
+					<span class="pointer-events-none relative block size-full">
+						<span class="absolute top-1/2 left-1/2 size-12 rounded-full border border-[#e7c795] bg-[#e7c795]/80 shadow-lg" [style.transform]="'translate(calc(-50% + ' + joy().x * 34 + 'px), calc(-50% + ' + joy().y * -34 + 'px))'"></span>
+					</span>
+				</div>
+				<div class="pointer-events-auto flex flex-col items-end gap-2">
+					@if (speech() && room()?.slug === speech()?.slug) {
+						<div class="flex gap-2">
+							<button type="button" class="h-11 min-w-11 rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 px-3 text-sm font-semibold text-[#f5e8cf]" [attr.aria-label]="'Previous page' | t" (click)="turnPage(-1)">‹</button>
+							<button type="button" class="h-11 min-w-11 rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 px-3 text-sm font-semibold text-[#f5e8cf]" [attr.aria-label]="'Next page' | t" (click)="turnPage(1)">›</button>
+						</div>
+					}
+					@if (near()) {
+						<button type="button" class="h-11 rounded-md bg-[#e7c795] px-5 text-sm font-bold text-[#2b1d14]" (click)="interact()">{{ (speech()?.slug === near() ? 'End talk' : 'Talk') | t }}</button>
+					}
+					@if (table()) {
+						<button type="button" class="h-11 rounded-md bg-[#e7c795] px-5 text-sm font-bold text-[#2b1d14]" (click)="sitDown()">{{ 'Sit' | t }}</button>
+					}
+					<button type="button" class="h-11 rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 px-4 text-sm font-semibold text-[#f5e8cf]" (click)="pause()">{{ 'Pause' | t }}</button>
+				</div>
+			</div>
+		}
 		<div class="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-4 sm:p-6">
 			<div #card class="flex max-w-full flex-col items-center gap-2 rounded-xl border border-[#ac8659]/70 bg-[#271b15]/95 px-4 py-3 text-center shadow-lg">
 				@if (puzzles(); as set) {
@@ -191,7 +228,9 @@
 							{{ 'Stand up from the table' | t }}
 						</button>
 					</div>
-					<p class="text-xs text-[#dec9ab]">{{ 'Esc also leaves the table' | t }}</p>
+					@if (!touch()) {
+						<p class="text-xs text-[#dec9ab]">{{ 'Esc also leaves the table' | t }}</p>
+					}
 				} @else if (game(); as played) {
 					<p class="font-serif text-lg leading-tight">
 						{{ (played.color === 'w' ? 'You play White against {name}' : 'You play Black against {name}') | t: { name: opponent() } }}
@@ -204,7 +243,7 @@
 								} @else if (played.draw === 'declined') {
 									{{ '{name} declined the draw. Your move' | t: { name: opponent() } }}
 								} @else {
-									{{ (played.check ? 'Check! Your move' : 'Your move: click a piece, then its square') | t }}
+									{{ (played.check ? 'Check! Your move' : (touch() ? 'Your move: tap a piece, then its square' : 'Your move: click a piece, then its square')) | t }}
 								}
 							}
 							@case ('keeper') {
@@ -235,7 +274,9 @@
 							{{ (played.turn === 'over' ? 'Stand up from the table' : 'Give up and stand up') | t }}
 						</button>
 					</div>
-					<p class="text-xs text-[#dec9ab]">{{ 'Esc also leaves the table' | t }}</p>
+					@if (!touch()) {
+						<p class="text-xs text-[#dec9ab]">{{ 'Esc also leaves the table' | t }}</p>
+					}
 				} @else if (room(); as lesson) {
 					<p class="font-serif text-lg leading-tight">{{ lesson.title | t }}</p>
 					@if (roomProgress(); as done) {
@@ -251,14 +292,14 @@
 					@if (mode() === 'paused') {
 						<a class="pointer-events-auto text-sm text-[#f3d5a0]! underline!" [routerLink]="['/theory', lesson.slug]">{{ 'Open theory lesson' | t }}</a>
 					} @else if (table()) {
-						<p class="text-xs text-[#f3d5a0]">{{ 'Press C to sit down at this table' | t }}</p>
+						<p class="text-xs text-[#f3d5a0]">{{ (touch() ? 'Tap Sit to sit down at this table' : 'Press C to sit down at this table') | t }}</p>
 					} @else if (near(); as keeper) {
-						<p class="text-xs text-[#f3d5a0]">{{ (speech()?.slug === keeper ? 'Press E to end the talk' : 'Press E to read the lesson on the wall') | t }}</p>
+						<p class="text-xs text-[#f3d5a0]">{{ (touch() ? (speech()?.slug === keeper ? 'Tap End talk to end the talk' : 'Tap Talk to read the lesson on the wall') : (speech()?.slug === keeper ? 'Press E to end the talk' : 'Press E to read the lesson on the wall')) | t }}</p>
 					} @else if (speech()?.slug !== lesson.slug) {
 						<p class="text-xs text-[#f3d5a0]">{{ 'Walk up to the keeper to hear the lesson' | t }}</p>
 					}
 					@if (speech()?.slug === lesson.slug && mode() !== 'paused') {
-						<p class="text-xs text-[#dec9ab]">{{ 'Scroll the mouse wheel to turn the parchment pages' | t }}</p>
+						<p class="text-xs text-[#dec9ab]">{{ (touch() ? 'Use the arrows to turn the parchment pages' : 'Scroll the mouse wheel to turn the parchment pages') | t }}</p>
 					}
 				}
 				@switch (mode()) {
@@ -266,13 +307,13 @@
 						<button type="button" class="pointer-events-auto rounded-md bg-[#e7c795] px-4 py-2 text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7c795]" (click)="enter()">
 							{{ 'Walk inside' | t }}
 						</button>
-						<p class="text-xs text-[#dec9ab]">{{ 'WASD to walk · Mouse to look · Esc to release' | t }}</p>
+						<p class="text-xs text-[#dec9ab]">{{ (touch() ? 'Left thumb to walk · Drag to look' : 'WASD to walk · Mouse to look · Esc to release') | t }}</p>
 					}
 					@case ('locked') {
 						<p class="text-xs text-[#dec9ab]">{{ 'WASD to walk · Mouse to look · Esc to release' | t }}</p>
 					}
 					@case ('drag') {
-						<p class="text-xs text-[#dec9ab]">{{ 'WASD to walk · Drag to look · Esc to pause' | t }}</p>
+						<p class="text-xs text-[#dec9ab]">{{ (touch() ? 'Left thumb to walk · Drag to look' : 'WASD to walk · Drag to look · Esc to pause') | t }}</p>
 					}
 				}
 			</div>

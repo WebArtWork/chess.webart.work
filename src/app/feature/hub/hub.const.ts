@@ -144,6 +144,11 @@ export const PRACTICE_GROUPS: HubGroup[] = [
 /** The Library hub, in order. */
 export const LIBRARY_ITEMS: HubItem[] = [
 	{
+		title: 'Theory',
+		detail: 'Chess lessons by topic: ideas, examples and questions to check yourself.',
+		path: '/theory',
+	},
+	{
 		title: 'Analysis board',
 		detail: 'Set up a position or paste a game, pick your moves, then check them with the engine.',
 		path: '/library/board',

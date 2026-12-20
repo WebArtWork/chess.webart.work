@@ -4,15 +4,6 @@
 		<p class="mt-0.5 text-sm text-mute">{{ 'Tournaments, classes and friends.' | t }}</p>
 	</div>
 
-	<!-- the World is not in the bar: this is the way in -->
-	<a class="ds-card flex-row! items-center justify-between gap-3 p-4 text-fg! no-underline hover:bg-soft" routerLink="/world">
-		<span>
-			<span class="block font-semibold">{{ 'World' | t }}</span>
-			<span class="block text-sm text-mute">{{ 'Explore a Greek temple with a room for every chess theory lesson.' | t }}</span>
-		</span>
-		<app-icon name="next" />
-	</a>
-
 	@if (user() === null) {
 		<div class="ds-card items-start gap-3 p-5">
 			<p class="text-mute">{{ 'Sign in to join classes and tournaments and to add friends.' | t }}</p>

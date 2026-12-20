@@ -1,4 +1,4 @@
-import { inject, Service } from '@angular/core';
+import { computed, inject, Service } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, map, startWith } from 'rxjs';
@@ -17,6 +17,9 @@ export class NavStateService {
 		),
 		{ initialValue: '' },
 	);
+
+	/** True on the landing page (the dashboard at "/"). */
+	readonly isHome = computed(() => this._url() === '' || this._url() === '/');
 
 	isActive(link: NavLink): boolean {
 		const url = this._url();
