@@ -1,4 +1,4 @@
-import { Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
+import { Component, computed, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ModalService } from '@wawjs/ngx-ui';
 import { EmailScannerModalComponent } from '../../components/email-scanner/email-scanner-modal.component';
@@ -20,10 +20,16 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Create a class, weekly or without a schedule, or edit one (`?id=`), saved in Firestore through ClassesService. */
 @Component({
+	selector: 'app-class-form',
 	imports: [IconComponent, TPipe],
 	templateUrl: './class-form.component.html',
 })
 export class ClassFormComponent {
+	/** Shown inside another page (the World's class house): creates a class and stays there. */
+	readonly embedded = input(false);
+	/** The new class's id, when embedded. */
+	readonly created = output<string>();
+	readonly cancelled = output<void>();
 	private readonly _router = inject(Router);
 	private readonly _modal = inject(ModalService);
 	private readonly _classes = inject(ClassesService);
@@ -145,7 +151,8 @@ export class ClassFormComponent {
 			let id = this._id;
 			if (id) await this._classes.update(id, input);
 			else id = await this._classes.create(input);
-			await this._router.navigate(['/class', id]);
+			if (this.embedded()) this.created.emit(id);
+			else await this._router.navigate(['/class', id]);
 		} catch (error) {
 			console.error('Could not save the class.', error);
 			this.saveFailed.set(true);

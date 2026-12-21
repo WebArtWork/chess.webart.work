@@ -1,4 +1,4 @@
-<form class="mx-auto flex w-full max-w-xl flex-col gap-5 px-4 pb-8 pt-4 sm:px-6" novalidate (submit)="submit($event)">
+<form class="mx-auto flex w-full max-w-xl flex-col gap-5" [class]="embedded() ? 'p-5' : 'px-4 pb-8 pt-4 sm:px-6'" novalidate (submit)="submit($event)">
 	<div>
 		<h1 class="text-xl font-semibold tracking-tight">{{ 'New tournament' | t }}</h1>
 		<p class="mt-0.5 text-sm text-mute">{{ 'A tournament without a class: invite friends or share the link.' | t }}</p>
@@ -80,6 +80,10 @@
 
 	<div class="flex gap-2">
 		<button class="ds-btn ds-btn-primary" type="submit" [disabled]="saving()">{{ (saving() ? 'Creating…' : 'Create tournament') | t }}</button>
-		<a class="ds-btn ds-btn-ghost" routerLink="/online">{{ 'Cancel' | t }}</a>
+		@if (embedded()) {
+			<button class="ds-btn ds-btn-ghost" type="button" (click)="cancelled.emit()">{{ 'Cancel' | t }}</button>
+		} @else {
+			<a class="ds-btn ds-btn-ghost" routerLink="/online">{{ 'Cancel' | t }}</a>
+		}
 	</div>
 </form>

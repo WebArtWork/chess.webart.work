@@ -6,6 +6,26 @@
 			<h1 class="font-serif! text-2xl! tracking-wide text-[#f5e8cf]! sm:text-3xl!">{{ 'Temple of chess' | t }}</h1>
 			<p class="mt-1 text-xs text-[#dfbe8d]">{{ '{count} theory rooms' | t: { count } }}</p>
 			<!-- the visitor's way through the temple: rooms done and the rank from solved puzzles -->
+			@if (shared(); as room) {
+				<!-- a shared World: who else is here, the server's link for a friend, and whether people elsewhere are seen -->
+				<div class="pointer-events-auto mt-3 flex w-60 flex-col gap-1 rounded-lg border border-[#8fbf6a]/60 bg-[#1f2a1c]/85 px-3 py-2 text-xs" role="status">
+					<span class="font-semibold text-[#cfe8b8]">{{ (room.kind === 'server' ? 'Multiplayer: {count} more here' : 'Shared World: {count} more here') | t: { count: peers().length } }}</span>
+					@if (room.kind === 'server') {
+						<span class="text-[#dec9ab]">{{ 'Send this link to a friend:' | t }}</span>
+						<span class="flex items-center gap-1">
+							<input #serverInput class="min-w-0 flex-1 rounded bg-[#120c09] px-2 py-1 text-[11px] text-[#f5e8cf]" readonly [value]="serverLink()" (focus)="$any($event.target).select()" [attr.aria-label]="'Server link' | t" />
+							<button type="button" class="rounded bg-[#e7c795] px-2 py-1 font-bold text-[#2b1d14] hover:bg-[#f4ddb8]" (click)="copyServer(serverInput)">{{ (copiedServer() ? 'Copied' : 'Copy') | t }}</button>
+						</span>
+						<button type="button" class="self-start text-[#dec9ab] underline hover:text-[#f5e8cf]" (click)="playAlone()">{{ 'Leave the server' | t }}</button>
+					}
+					@for (peer of peers(); track peer.id) {
+						<span class="truncate text-[#f5e8cf]">{{ peer.name }}</span>
+					}
+					@if (remote() === false) {
+						<span class="text-[#dec9ab]">{{ (room.kind === 'server' ? 'Only this browser’s tabs are seen: sign in to meet your friend.' : 'Only this browser’s tabs are seen: sign in and join the tournament to meet the others.') | t }}</span>
+					}
+				</div>
+			}
 			<div class="mt-3 flex w-60 flex-col gap-2 rounded-lg border border-[#ac8659]/50 bg-[#271b15]/80 px-3 py-2 text-xs" [class.hidden]="seated()">
 				<div>
 					<div class="flex items-baseline justify-between gap-2">
@@ -110,6 +130,131 @@
 		</div>
 	}
 
+	@if (desk(); as place) {
+		<!-- a house's desk: the visitor's tournaments or classes, and a new one made right here in the World -->
+		<div class="absolute inset-0 z-20 grid place-items-center overflow-y-auto bg-[#1c130e]/60 p-4" (click)="closeDesk()">
+			<section
+				class="ds-card max-h-[calc(100%-1rem)] w-full gap-0! overflow-y-auto p-0!"
+				[class]="deskPage() ? 'max-w-6xl' : 'max-w-2xl'"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="world-desk-title"
+				(click)="$event.stopPropagation()"
+				(keydown.escape)="closeDesk()"
+			>
+				<header class="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
+					<h2 id="world-desk-title" class="text-lg font-semibold">{{ houseTitles[place] | t }}</h2>
+					<span class="flex gap-1">
+						@if (deskPage() || deskView() !== 'list') {
+							<button type="button" class="ds-btn ds-btn-ghost ds-btn-sm" (click)="deskBack()">{{ 'Back to the list' | t }}</button>
+						}
+						<button type="button" class="ds-btn ds-btn-ghost ds-btn-sm" (click)="closeDesk()">{{ 'Back to the World' | t }}</button>
+					</span>
+				</header>
+				@if (deskPage(); as page) {
+					<!-- a tournament or class page, as on the site; its links to other such pages open here too -->
+					<div class="min-h-0">
+						<ng-container *ngComponentOutlet="page.component; injector: page.injector" />
+					</div>
+				} @else {
+				@if (!signedIn() && deskItems() !== null) {
+					<div class="flex flex-col items-start gap-3 p-5">
+						<p class="text-mute">{{ 'Sign in to create tournaments and classes and to join them.' | t }}</p>
+						<a class="ds-btn ds-btn-primary" routerLink="/sign-in">{{ 'Sign in' | t }}</a>
+					</div>
+				} @else {
+					@switch (deskView()) {
+						@case ('form') {
+							@if (place === 'tournaments' && tournamentOpen()) {
+								<p class="p-5 text-sm">{{ 'You already have a tournament. Finish it or delete it first.' | t }}</p>
+							} @else if (place === 'tournaments') {
+								<app-tournament-form [embedded]="true" (created)="made($event)" (cancelled)="deskView.set('list')" />
+							} @else {
+								<app-class-form [embedded]="true" (created)="made($event)" (cancelled)="deskView.set('list')" />
+							}
+						}
+						@case ('done') {
+							<div class="flex flex-col items-start gap-3 p-5" role="status">
+								<p class="text-lg font-semibold">{{ (place === 'tournaments' ? 'The tournament is ready' : 'The class is ready') | t }}</p>
+								@if (deskMade(); as id) {
+									@if (place === 'tournaments') {
+										<p class="text-sm text-mute">{{ 'Send the invite link to the players. The tournament starts on its page.' | t }}</p>
+										<div class="flex w-full flex-wrap items-center gap-2">
+											<code class="min-w-0 flex-1 truncate rounded-md bg-soft px-3 py-2 text-sm">{{ origin }}/tournament/{{ id }}</code>
+											<button type="button" class="ds-btn ds-btn-outline" (click)="copyInvite(id)">{{ (copied() ? 'Copied' : 'Copy link') | t }}</button>
+										</div>
+										<p class="text-sm text-mute">{{ 'The World link brings the players into this World: you see each other walking.' | t }}</p>
+										<div class="flex w-full flex-wrap items-center gap-2">
+											<code class="min-w-0 flex-1 truncate rounded-md bg-soft px-3 py-2 text-sm">{{ origin }}/world?t={{ id }}</code>
+											<button type="button" class="ds-btn ds-btn-outline" (click)="copyWorld(id)">{{ (copiedWorld() ? 'Copied' : 'Copy World link') | t }}</button>
+										</div>
+										<div class="flex flex-wrap gap-2">
+											<button type="button" class="ds-btn ds-btn-primary" (click)="enterShared(id)">{{ 'Enter the shared World' | t }}</button>
+											<a class="ds-btn ds-btn-outline" [routerLink]="['/lesson', id]">{{ 'Open the tournament' | t }}</a>
+											<button type="button" class="ds-btn ds-btn-ghost" (click)="deskView.set('list')">{{ 'Back to the list' | t }}</button>
+										</div>
+									} @else {
+										<p class="text-sm text-mute">{{ 'Invite pupils and start its tournaments on the class page.' | t }}</p>
+										<div class="flex flex-wrap gap-2">
+											<a class="ds-btn ds-btn-primary" [routerLink]="['/class', id]">{{ 'Open the class' | t }}</a>
+											<button type="button" class="ds-btn ds-btn-ghost" (click)="deskView.set('list')">{{ 'Back to the list' | t }}</button>
+										</div>
+									}
+								}
+							</div>
+						}
+						@default {
+							<div class="flex flex-col gap-4 p-5">
+								<div class="flex flex-wrap items-center justify-between gap-3">
+									<p class="text-sm text-mute">
+										{{ (place === 'tournaments' ? 'Your tournaments without a class. A class’s tournaments are in the class house.' : 'Your classes, the ones you lead and the ones you are in.') | t }}
+									</p>
+									<button type="button" class="ds-btn ds-btn-primary" [disabled]="place === 'tournaments' && tournamentOpen()" (click)="deskView.set('form')">
+										{{ (place === 'tournaments' ? 'New tournament' : 'New class') | t }}
+									</button>
+								</div>
+								@if (place === 'tournaments' && tournamentOpen() && myTournament(); as mine) {
+									<!-- one tournament at a time: the open one is finished on its page, or deleted here -->
+									<div class="flex flex-col gap-2 rounded-xl border border-line bg-soft p-3 text-sm" role="status">
+										<p>{{ 'You already have a tournament: {title}. Finish it on its page or delete it to make a new one.' | t: { title: mine.item.title } }}</p>
+										<div class="flex flex-wrap gap-2">
+											<a class="ds-btn ds-btn-primary ds-btn-sm" [routerLink]="['/lesson', mine.item.id]">{{ 'Open the tournament' | t }}</a>
+											<button type="button" class="ds-btn ds-btn-outline ds-btn-sm" (click)="enterShared(mine.item.id)">{{ 'Enter the shared World' | t }}</button>
+											<button type="button" class="ds-btn ds-btn-outline ds-btn-sm" (click)="copyWorld(mine.item.id)">{{ (copiedWorld() ? 'Copied' : 'Copy World link') | t }}</button>
+											<button type="button" class="ds-btn ds-btn-outline ds-btn-sm" [disabled]="deleting()" (click)="deleteTournament()">
+												{{ (confirmDelete() ? 'Yes, delete it' : 'Delete the tournament') | t }}
+											</button>
+										</div>
+									</div>
+								}
+								@if (deskFailed()) {
+									<p class="rounded-xl border border-danger p-3 text-sm" role="alert">{{ 'Could not load your classes and friends. Check your connection and try again.' | t }}</p>
+								}
+								@if (deskItems() === null) {
+									<div class="h-24 animate-pulse rounded-xl bg-soft" role="status" [attr.aria-label]="'Loading' | t"></div>
+								} @else if (deskList().length) {
+									<ul class="-mx-2 flex flex-col">
+										@for (item of deskList(); track item.id) {
+											<li>
+												<a class="flex items-center justify-between gap-3 rounded-lg px-2 py-2 text-fg! no-underline hover:bg-soft" [routerLink]="place === 'tournaments' ? ['/lesson', item.id] : ['/class', item.id]">
+													<span class="min-w-0 font-medium [overflow-wrap:anywhere]">{{ item.title }}</span>
+													<span class="shrink-0 text-sm text-mute">{{ 'Open' | t }}</span>
+												</a>
+											</li>
+										}
+									</ul>
+								} @else {
+									<p class="text-sm text-mute">{{ (place === 'tournaments' ? 'No tournaments yet. Make the first one here.' : 'No classes yet. Make the first one here.') | t }}</p>
+								}
+							</div>
+						}
+					}
+				}
+				}
+			</section>
+		</div>
+	}
+
 	@if (sitCard(); as card) {
 		<!-- C at a table: a game with the room's master or keeper, or the puzzles of the room's topic -->
 		<div class="absolute inset-0 z-20 grid place-items-center bg-[#1c130e]/55 p-4" (click)="sitAt.set(null)">
@@ -163,6 +308,9 @@
 							<button type="button" class="h-11 min-w-11 rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 px-3 text-sm font-semibold text-[#f5e8cf]" [attr.aria-label]="'Previous page' | t" (click)="turnPage(-1)">‹</button>
 							<button type="button" class="h-11 min-w-11 rounded-md border border-[#ac8659]/70 bg-[#271b15]/90 px-3 text-sm font-semibold text-[#f5e8cf]" [attr.aria-label]="'Next page' | t" (click)="turnPage(1)">›</button>
 						</div>
+					}
+					@if (house() && !near()) {
+						<button type="button" class="h-11 rounded-md bg-[#e7c795] px-5 text-sm font-bold text-[#2b1d14]" (click)="interact()">{{ 'Open' | t }}</button>
 					}
 					@if (near()) {
 						<button type="button" class="h-11 rounded-md bg-[#e7c795] px-5 text-sm font-bold text-[#2b1d14]" (click)="interact()">{{ (speech()?.slug === near() ? 'End talk' : 'Talk') | t }}</button>
@@ -317,13 +465,49 @@
 					@if (speech()?.slug === lesson.slug && mode() !== 'paused') {
 						<p class="text-xs text-[#dec9ab]">{{ (touch() ? 'Use the arrows to turn the parchment pages' : 'Scroll the mouse wheel to turn the parchment pages') | t }}</p>
 					}
+				} @else if (house(); as place) {
+					<!-- a house on the square: E (or Open) goes to what it is for -->
+					<p class="font-serif text-lg leading-tight">{{ houseTitles[place] | t }}</p>
+					<p class="max-w-80 text-xs text-[#dec9ab]">
+						{{ (place === 'tournaments' ? 'Create a tournament or join one by its invite link' : 'Your classes: lessons with a teacher and their tournaments') | t }}
+					</p>
+					@if (place === 'classes' && boardNote(); as note) {
+						<p class="max-w-96 text-sm font-semibold text-[#f5e8cf]" role="status">{{ note | t }}</p>
+					}
+					@if (place === 'classes' && mode() !== 'paused') {
+						<!-- the wall boards: set up any position with the crosshair, or the pointer when looking by dragging -->
+						<p class="max-w-96 text-xs text-[#f3d5a0]">
+							{{ (mode() === 'locked' ? 'Wall boards: aim the dot and click a piece, then a square. Take pieces from the shelf below; right click removes one. Then play the position against the computer.' : 'Wall boards: click a piece, then a square. Take pieces from the shelf below; right click removes one. Then play the position against the computer.') | t }}
+						</p>
+					}
+					@if (mode() === 'paused') {
+						<button type="button" class="pointer-events-auto rounded-md bg-[#e7c795] px-4 py-2 text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8]" (click)="openDesk(place)">
+							{{ (place === 'tournaments' ? 'Open tournaments' : 'Open classes') | t }}
+						</button>
+					} @else if (!touch()) {
+						<p class="text-xs text-[#f3d5a0]">{{ (place === 'tournaments' ? 'Press E to open the tournaments' : 'Press E to open the classes') | t }}</p>
+					}
 				}
 				@switch (mode()) {
 					@case ('paused') {
+						@if (chooseMode()) {
+							<!-- on entering: alone, or a server of one's own that a friend joins by its link -->
+							<p class="text-sm font-semibold text-[#f5e8cf]">{{ 'How do you want to play?' | t }}</p>
+							<div class="pointer-events-auto flex flex-wrap justify-center gap-2">
+								<button type="button" class="rounded-md bg-[#e7c795] px-4 py-2 text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7c795]" (click)="playAlone()">
+									{{ 'Singleplayer' | t }}
+								</button>
+								<button type="button" class="rounded-md border border-[#e7c795] px-4 py-2 text-sm font-bold text-[#f5e8cf] hover:bg-[#e7c795]/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7c795]" (click)="playTogether()">
+									{{ 'Multiplayer' | t }}
+								</button>
+							</div>
+							<p class="max-w-96 text-xs text-[#dec9ab]">{{ 'Singleplayer: you are alone in the World. Multiplayer: you get a link to your server; a friend who opens it walks in, and you see each other.' | t }}</p>
+						} @else {
 						<button type="button" class="pointer-events-auto rounded-md bg-[#e7c795] px-4 py-2 text-sm font-bold text-[#2b1d14] hover:bg-[#f4ddb8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7c795]" (click)="enter()">
 							{{ 'Walk inside' | t }}
 						</button>
 						<p class="text-xs text-[#dec9ab]">{{ (touch() ? 'Left thumb to walk · Drag to look' : 'WASD to walk · Mouse to look · Esc to release') | t }}</p>
+						}
 					}
 					@case ('locked') {
 						<p class="text-xs text-[#dec9ab]">{{ 'WASD to walk · Mouse to look · Esc to release' | t }}</p>

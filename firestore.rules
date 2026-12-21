@@ -12,6 +12,16 @@ service cloud.firestore {
 			return signedIn() && request.auth.uid == uid;
 		}
 
+		function validPresence() {
+			return request.resource.data.keys().hasOnly(['uid', 'name', 'x', 'z', 'yaw', 'updatedAt'])
+				&& request.resource.data.uid == request.auth.uid
+				&& stringUpTo(request.resource.data.name, 200)
+				&& request.resource.data.x is number
+				&& request.resource.data.z is number
+				&& request.resource.data.yaw is number
+				&& request.resource.data.updatedAt == request.time;
+		}
+
 		function stringUpTo(value, max) {
 			return value is string && value.size() <= max;
 		}
@@ -82,6 +92,16 @@ service cloud.firestore {
 				&& data.updatedAt == request.time;
 		}
 
+		// worlds/{serverId}/presence/{pageId}: a multiplayer server in the 3D World. The server is its link:
+		// anyone signed in who has it walks in and sees the others. One document per open World page.
+		// Mirrors src/app/feature/world/world.presence.ts.
+		match /worlds/{serverId}/presence/{pageId} {
+			allow read: if signedIn() && serverId.size() >= 6 && serverId.size() <= 40;
+			allow create: if signedIn() && serverId.size() >= 6 && serverId.size() <= 40 && validPresence();
+			allow update: if signedIn() && resource.data.uid == request.auth.uid && validPresence();
+			allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+		}
+
 		match /classes/{classId} {
 			allow read: if signedIn()
 				&& (resource.data.ownerUid == request.auth.uid || isMate(resource.data) || resource.data.get('joinByLink', false) == true);
@@ -112,6 +132,17 @@ service cloud.firestore {
 			function isClassMember() {
 				return isClassOwner() || isMate(classDoc());
 			}
+
+			// classes/{id}/presence/{pageId}: where each player of a tournament stands in its shared 3D World,
+			// for the others to see. One document per open World page; the page deletes it on leaving.
+			// Mirrors src/app/feature/world/world.presence.ts.
+			match /presence/{pageId} {
+				allow read: if isClassMember();
+				allow create: if isClassMember() && validPresence();
+				allow update: if isClassMember() && resource.data.uid == request.auth.uid && validPresence();
+				allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+			}
+
 
 			// classes/{id}/lessons/{lessonId}: one sitting. The owner opens it and ends the tournament.
 			// Mirrors src/app/feature/classroom/lesson.service.ts.

@@ -16,6 +16,13 @@ const page = (path: string, pageName: string) => ({
 	meta: buildRouteMeta(companyProfile, path),
 });
 
+/**
+ * The World keeps the tournament and class pages inside itself: a link to one of them, from anywhere on
+ * the World page, opens it at a house's desk instead of leaving. The page decides (keepInWorld).
+ */
+const stayInWorld = (component: { keepInWorld?(url: string): boolean } | null, _route: unknown, _state: unknown, next: { url: string }) =>
+	component?.keepInWorld?.(next.url) ?? true;
+
 export const routes: Routes = [
 	{
 		// the home page
@@ -226,12 +233,14 @@ export const routes: Routes = [
 		// The walkable temple is linked from Online.
 		path: 'world',
 		data: page('/world', 'World'),
+		canDeactivate: [stayInWorld],
 		loadComponent: () => import('./pages/world/world.component').then((m) => m.WorldComponent),
 	},
 	{
 		// Existing links to the library open the same temple.
 		path: 'world/library',
 		data: page('/world/library', 'Library'),
+		canDeactivate: [stayInWorld],
 		loadComponent: () => import('./pages/world/world.component').then((m) => m.WorldComponent),
 	},
 	{

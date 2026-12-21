@@ -1,5 +1,7 @@
 import type * as Three from 'three';
+import { Chess, type Square, validateFen } from 'chess.js';
 import { loadModels, modelCopy, WorldModels } from './world.models';
+import type { WorldPeer, WorldPose } from './world.presence';
 
 type ThreeModule = typeof Three;
 
@@ -66,6 +68,12 @@ export interface WorldScene {
 	setFontSize(size: number): void;
 	/** Lights a room's candles over its door: one for the lesson read, a blue one for its puzzles done. */
 	setRoomProgress(slug: string, read: boolean, solved: boolean): void;
+	/** The tournament hall's notice board: the visitor's tournament, already in their language. */
+	setNotice(notice: TournamentNotice | null): void;
+	/** Where the visitor stands and looks, for the others in a shared World. */
+	pose(): WorldPose;
+	/** The other players in a shared World: each is drawn as a figure with their name, moving smoothly. */
+	setPeers(peers: WorldPeer[]): void;
 	/** The page's panels over the view, in pixels: the board at a table is framed between them. */
 	setInsets(top: number, bottom: number): void;
 	/** Leaves the game at the table: the keeper goes back and the visitor stands up. */
@@ -80,7 +88,7 @@ export interface WorldScene {
 	showPosition(position: TablePosition): void;
 	/** Walking with a touch joystick: x to the right, y forward, each from -1 to 1. */
 	setMove(x: number, y: number): void;
-	/** The talk key (E) for touch and VR: talks to the keeper in front of you, or ends the talk. */
+	/** The talk key (E) for touch and VR: talks to the keeper in front of you, or ends the talk; in a house, opens it. */
 	interact(): void;
 	/** The sit key (C) for touch: sits down at the table you stand at. */
 	sit(): void;
@@ -97,8 +105,25 @@ export interface WorldScene {
 	dispose(): void;
 }
 
+/** The two houses on the square before the temple. */
+export type WorldHouse = 'tournaments' | 'classes';
+
 interface WorldOptions {
 	lessons: TempleLesson[];
+	/** The signs over the houses' doors, already translated. */
+	houses: Record<WorldHouse, string>;
+	/** The buttons on the wall boards' shelves, already translated. */
+	boardLabels: WallBoardLabels;
+	/** The visitor moved or turned: told from the frame loop as it happens, for a shared World. */
+	onPose?(pose: WorldPose): void;
+	/** The computer's move at a wall board, in UCI, for a position the visitor set up. */
+	boardMove(fen: string): Promise<string | null>;
+	/** What a wall board has to say (an English i18n key): a position that cannot be played, or how the game ended. */
+	onBoardNote(note: string | null): void;
+	/** The visitor walked into a house on the square, or out (null). */
+	onHouse(house: WorldHouse | null): void;
+	/** E in a house: open what the house is for (the tournaments, the classes). */
+	onOpenHouse(house: WorldHouse): void;
 	/** How long each page of a lesson stays on the parchment before the next one. */
 	pageSeconds: number;
 	/** The size of the text on the parchment, in canvas pixels. */
@@ -204,6 +229,87 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	const indoorFog = new THREE.Color(0x30241e);
 	const outdoorFog = new THREE.Color(0xc9dae0);
 	let outdoors = -1;
+	/** The pose last told to the shared World. */
+	let told = { x: NaN, z: 0, yaw: 0 };
+
+	// ---------- the other players of a shared World: a robed figure each, in a colour of their own, named
+	const peerBody = new THREE.CylinderGeometry(0.2, 0.32, 1.25, 14);
+	const peerHead = new THREE.SphereGeometry(0.17, 16, 12);
+	const peerNose = new THREE.ConeGeometry(0.05, 0.14, 8);
+	peerNose.rotateX(-Math.PI / 2);
+	const peerSkin = new THREE.MeshStandardMaterial({ color: 0xe0b48c, roughness: 0.8 });
+	const peerFigures = new Map<string, { group: Three.Group; target: WorldPeer; robe: Three.Material; label: Three.SpriteMaterial }>();
+	const nameLabel = (name: string) => {
+		const label = document.createElement('canvas');
+		label.width = 256;
+		label.height = 64;
+		const context = label.getContext('2d')!;
+		context.fillStyle = 'rgba(39, 27, 21, 0.85)';
+		context.beginPath();
+		context.roundRect(4, 8, 248, 48, 16);
+		context.fill();
+		context.fillStyle = '#f5e8cf';
+		context.font = 'bold 26px sans-serif';
+		context.textAlign = 'center';
+		context.textBaseline = 'middle';
+		context.fillText(name, 128, 33, 232);
+		const map = new THREE.CanvasTexture(label);
+		map.colorSpace = THREE.SRGBColorSpace;
+		return new THREE.SpriteMaterial({ map, depthTest: false });
+	};
+	const removePeer = (id: string) => {
+		const figure = peerFigures.get(id);
+		if (!figure) return;
+		scene.remove(figure.group);
+		figure.robe.dispose();
+		figure.label.map?.dispose();
+		figure.label.dispose();
+		peerFigures.delete(id);
+	};
+	const setPeers = (peers: WorldPeer[]) => {
+		const seen = new Set(peers.map((peer) => peer.id));
+		for (const id of [...peerFigures.keys()]) if (!seen.has(id)) removePeer(id);
+		for (const peer of peers) {
+			const known = peerFigures.get(peer.id);
+			if (known) {
+				known.target = peer;
+				continue;
+			}
+			// a colour from the account, the same on every screen
+			let hash = 0;
+			for (const letter of peer.uid) hash = (hash * 31 + letter.charCodeAt(0)) >>> 0;
+			const robe = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL((hash % 360) / 360, 0.55, 0.45), roughness: 0.85 });
+			const group = new THREE.Group();
+			const body = new THREE.Mesh(peerBody, robe);
+			body.position.y = 0.63;
+			const head = new THREE.Mesh(peerHead, peerSkin);
+			head.position.y = 1.45;
+			// the nose shows which way they look
+			const nose = new THREE.Mesh(peerNose, peerSkin);
+			nose.position.set(0, 1.45, -0.18);
+			const label = nameLabel(peer.name);
+			const tag = new THREE.Sprite(label);
+			tag.position.y = 1.95;
+			tag.scale.set(1.2, 0.3, 1);
+			tag.renderOrder = 2;
+			group.add(body, head, nose, tag);
+			group.position.set(peer.x, 0, peer.z);
+			group.rotation.y = peer.yaw;
+			scene.add(group);
+			peerFigures.set(peer.id, { group, target: peer, robe, label });
+		}
+	};
+	/** Each frame the figures go part of the way to where they were last heard to be. */
+	const movePeers = (dt: number) => {
+		const step = 1 - Math.exp(-dt * 8);
+		for (const { group, target } of peerFigures.values()) {
+			group.position.x += (target.x - group.position.x) * step;
+			group.position.z += (target.z - group.position.z) * step;
+			let turn = target.yaw - group.rotation.y;
+			turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+			group.rotation.y += turn * step;
+		}
+	};
 	const held = new Set<string>();
 	const events = new AbortController();
 	const listener = { signal: events.signal };
@@ -218,6 +324,7 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	let near: string | null = null;
 	let talking: string | null = null;
 	let table: string | null = null;
+	let house: WorldHouse | null = null;
 	const talk = (slug: string | null) => {
 		if (talking === slug) return;
 		talking = slug;
@@ -256,7 +363,14 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		if (document.activeElement === canvas) setMode('drag');
 	}, listener);
 	const interact = () => {
-		if (mode === 'paused' || mode === 'game' || !near) return;
+		if (mode === 'paused' || mode === 'game') return;
+		if (house && !near) {
+			setMode('paused');
+			if (document.pointerLockElement === canvas) document.exitPointerLock();
+			options.onOpenHouse(house);
+			return;
+		}
+		if (!near) return;
 		talk(talking === near ? null : near);
 	};
 	const sit = () => {
@@ -283,17 +397,30 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		}
 		if (event.code === 'Escape' && mode === 'drag') setMode('paused');
 		// E talks to the keeper in front of you; E again ends the talk
-		if (event.code === 'KeyE' && near && !event.repeat) {
+		if (event.code === 'KeyE' && (near || house) && !event.repeat) {
 			event.preventDefault();
 			interact();
 		}
 	}, listener);
 	window.addEventListener('keyup', (event) => held.delete(event.code), listener);
+	// the right button takes a piece off a wall board, so its menu is not shown over the World
+	canvas.addEventListener('contextmenu', (event) => event.preventDefault(), listener);
 	window.addEventListener('blur', () => held.clear(), listener);
 	canvas.addEventListener('blur', () => {
 		if (mode === 'drag' && !touch && !xrActive) setMode('paused');
 	}, listener);
 	canvas.addEventListener('pointerdown', (event) => {
+		// a wall board in the class house: the crosshair aims when the mouse is locked, else the pointer
+		if ((mode === 'locked' || mode === 'drag') && (event.button === 0 || event.button === 2) && house === 'classes') {
+			if (mode === 'locked') {
+				pointer.set(0, 0);
+				raycaster.setFromCamera(pointer, camera);
+			} else aimAtPointer(event);
+			if (temple.pickWallBoard(raycaster, event.button === 2)) {
+				needsRender = true;
+				return;
+			}
+		}
 		if (mode === 'game' && event.button === 0) {
 			pickSquare(() => aimAtPointer(event));
 			return;
@@ -957,6 +1084,11 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 			near = nextNear;
 			options.onNear(near);
 		}
+		const nextHouse = temple.houseAt(here.x, here.z);
+		if (house !== nextHouse) {
+			house = nextHouse;
+			options.onHouse(house);
+		}
 		const nextTable = mode === 'game' ? null : temple.tableNear(here.x, here.z);
 		if (table !== nextTable) {
 			table = nextTable;
@@ -974,11 +1106,21 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 			}
 		}
 		sky.position.copy(here);
-		const open = THREE.MathUtils.clamp((here.z - FRONT + 4) / 6, 0, 1);
+		// from just inside the door (the visitor starts 1.4 m from it, looking down the hall) to the porch
+		const open = THREE.MathUtils.clamp((here.z - FRONT + 1.2) / 3.5, 0, 1);
 		if (open !== outdoors) {
 			outdoors = open;
 			fog.color.lerpColors(indoorFog, outdoorFog, open);
 			fog.density = THREE.MathUtils.lerp(0.037, 0.008, open);
+		}
+		movePeers(dt);
+		// a step or a turn is told at once; standing still tells nothing
+		if (options.onPose) {
+			const yaw = xrActive ? headYaw() : camera.rotation.y;
+			if (Math.hypot(here.x - told.x, here.z - told.z) > 0.03 || Math.abs(yaw - told.yaw) > 0.03) {
+				told = { x: here.x, z: here.z, yaw };
+				options.onPose({ ...told });
+			}
 		}
 		// the keepers breathe and turn, so the hall is drawn every frame
 		temple.animate(time / 1000, dt, here, talking);
@@ -992,6 +1134,12 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		setPageSeconds: (seconds) => (temple.pageSeconds = seconds),
 		setFontSize: (size) => temple.setFontSize(size),
 		setRoomProgress: (slug, read, solved) => temple.setRoomProgress(slug, read, solved),
+		setNotice: (notice) => temple.setNotice(notice),
+		pose: () => {
+			const here = standingAt();
+			return { x: here.x, z: here.z, yaw: xrActive ? headYaw() : camera.rotation.y };
+		},
+		setPeers,
 		leaveGame,
 		setInsets(top, bottom) {
 			if (insets.top === top && insets.bottom === bottom) return;
@@ -1041,6 +1189,11 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 			observer.disconnect();
 			renderer.setAnimationLoop(null);
 			temple.dispose();
+			for (const id of [...peerFigures.keys()]) removePeer(id);
+			peerBody.dispose();
+			peerHead.dispose();
+			peerNose.dispose();
+			peerSkin.dispose();
 			sky.geometry.dispose();
 			(sky.material as Three.Material).dispose();
 			skyMap.dispose();
@@ -1250,6 +1403,116 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 	const candleWax = material(0xf1e4c8);
 	const soot = material(0x2a2018);
 	for (const item of [wax, dish, wick, tongue, fires.warm.flame, fires.blue.flame]) resources.add(item);
+	// ---------- the notice board of the tournament hall
+	const noticeCanvas = document.createElement('canvas');
+	let noticeMap: Three.Texture | null = null;
+	// ---------- the demonstration boards of the class house
+	const wallBoards: WallBoard[] = [];
+	/** The site's own pieces (the board's piece set), drawn onto the boards once their pictures load. */
+	const pieceImages = new Map<string, HTMLImageElement>();
+	const drawWallBoards = () => {
+		for (const board of wallBoards) drawWallBoard(board, pieceImages, options.boardLabels);
+	};
+	loadPieceImages(pieceImages, drawWallBoards);
+	const redrawWallBoard = (board: WallBoard) => {
+		drawWallBoard(board, pieceImages, options.boardLabels);
+		saveWallBoards(wallBoards);
+	};
+	/** Setting up: pick a piece up and put it down anywhere, or set spares from the shelf. */
+	const setUpClick = (board: WallBoard, index: number, remove: boolean) => {
+		const here = board.squares[index];
+		const selected = board.selected;
+		if (remove) {
+			board.squares[index] = '';
+			board.selected = null;
+		} else if (selected?.kind === 'spare') {
+			// a spare piece stays in hand, to set several of the same
+			board.squares[index] = here === selected.piece ? '' : selected.piece;
+		} else if (selected?.kind === 'square') {
+			if (selected.index !== index) {
+				board.squares[index] = board.squares[selected.index];
+				board.squares[selected.index] = '';
+			}
+			board.selected = null;
+		} else if (here) {
+			board.selected = { kind: 'square', index };
+		}
+	};
+	/**
+	 * The set-up position becomes a game: the visitor's side moves first, the computer has the other.
+	 * Castling is allowed where king and rook still stand at home.
+	 */
+	const startPlaying = (board: WallBoard, color: 'w' | 'b') => {
+		const fen = squaresFen(board.squares, color);
+		const flipped = squaresFen(board.squares, color === 'w' ? 'b' : 'w');
+		let chess: Chess | null = null;
+		if (validateFen(fen).ok) {
+			try {
+				chess = new Chess(fen);
+				// the side that is not to move may not stand in check
+				if (new Chess(flipped).isCheck()) chess = null;
+			} catch {
+				chess = null;
+			}
+		}
+		if (!chess) {
+			options.onBoardNote('This position cannot be played: each side needs one king, no pawn may stand on the first or last rank, and the side that does not move first may not be in check.');
+			return;
+		}
+		board.selected = null;
+		board.play = { chess, color, thinking: false, lastMove: null, targets: [], round: ++boardRounds };
+		options.onBoardNote(endNote(board.play) ?? (color === 'w' ? 'You play White: your move.' : 'You play Black: your move.'));
+	};
+	const stopPlaying = (board: WallBoard) => {
+		board.play = null;
+		board.selected = null;
+		options.onBoardNote(null);
+	};
+	const playMove = (board: WallBoard, from: number, to: number, promotion = 'q') => {
+		const play = board.play!;
+		try {
+			const move = play.chess.move({ from: squareName(from), to: squareName(to), promotion });
+			play.lastMove = [squareIndex(move.from), squareIndex(move.to)];
+		} catch {
+			return false;
+		}
+		board.squares = chessSquares(play.chess);
+		return true;
+	};
+	/** Playing: your piece, then its square; the computer answers after a short think. */
+	const playClick = (board: WallBoard, index: number) => {
+		const play = board.play!;
+		if (play.thinking || play.chess.isGameOver() || play.chess.turn() !== play.color) return;
+		const piece = play.chess.get(squareName(index));
+		const selected = board.selected?.kind === 'square' ? board.selected.index : null;
+		if (piece?.color === play.color) {
+			board.selected = selected === index ? null : { kind: 'square', index };
+			play.targets = board.selected ? play.chess.moves({ square: squareName(index), verbose: true }).map((move) => squareIndex(move.to)) : [];
+			return;
+		}
+		if (selected === null || !play.targets.includes(index)) return;
+		board.selected = null;
+		play.targets = [];
+		if (!playMove(board, selected, index)) return;
+		const ended = endNote(play);
+		if (ended) {
+			options.onBoardNote(ended);
+			return;
+		}
+		options.onBoardNote('The computer is thinking…');
+		play.thinking = true;
+		const round = play.round;
+		const fen = play.chess.fen();
+		// a breath before the reply, so the visitor sees their own move land
+		void Promise.all([options.boardMove(fen), new Promise((done) => setTimeout(done, 450))]).then(([uci]) => {
+			if (board.play?.round !== round) return;
+			play.thinking = false;
+			if (uci) playMove(board, squareIndex(uci.slice(0, 2)), squareIndex(uci.slice(2, 4)), uci[4] ?? 'q');
+			options.onBoardNote(endNote(play) ?? (play.chess.isCheck() ? 'Check! Your move.' : 'Your move.'));
+			redrawWallBoard(board);
+		});
+	};
+	let boardRounds = 0;
 	const candles = new Map<string, { read: Candle; solved: Candle }>();
 	const candle = (x: number, z: number, fire: keyof typeof fires): Candle => {
 		if (!place('props/candle-dish', x, LEDGE, z)) {
@@ -1471,40 +1734,124 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 		const inset = mesh(tympanum, blue, 0, 5.75, FRONT + porch + 0.41);
 		inset.scale.set(0.82, 0.7, 1);
 
-		// the ground: grass, a paved way from the steps, cypresses and a fountain
-		const grass = mesh(plane, material(0x7d9454, texture(grassCanvas(), 30, 30)), 0, -0.02, FRONT + 30);
+		// the ground: grass and a paved way from the steps
+		// it runs on beside and behind the temple too, as far as can be seen over the low wall
+		const grass = mesh(plane, material(0x7d9454, texture(grassCanvas(), 60, 60)), 0, -0.02, FRONT);
 		grass.rotation.x = -Math.PI / 2;
-		grass.scale.set(110, 60, 1);
-		const way = mesh(plane, material(0xd8c4a2, texture(marbleTiles(), 1.5, 12)), 0, -0.005, FRONT + porch + 13.5);
+		grass.scale.set(130, 130, 1);
+		// the paved way runs from the porch's step all the way to the far wall of the square
+		const wayStart = FRONT + porch + 0.8;
+		const wayEnd = FRONT + 34 - 0.2;
+		const way = mesh(plane, material(0xd8c4a2, texture(marbleTiles(), 1.5, (wayEnd - wayStart) / 2)), 0, -0.005, (wayStart + wayEnd) / 2);
 		way.rotation.x = -Math.PI / 2;
-		way.scale.set(3, 25, 1);
-		const bark = material(0x5a4030);
-		const needles = material(0x2f4a2c);
-		const trunk = new THREE.CylinderGeometry(0.12, 0.16, 1, 8);
-		const crown = new THREE.ConeGeometry(0.75, 4.6, 10);
-		resources.add(trunk).add(crown);
-		for (let z = FRONT + 7; z <= FRONT + 31; z += 4.5) {
-			for (const x of [-4, 4]) {
-				mesh(trunk, bark, x, 0.5, z);
-				mesh(crown, needles, x, 3.1, z);
-				walls.push({ x, z, width: 0.6, depth: 0.6 });
-			}
-		}
-		const basin = new THREE.CylinderGeometry(2.1, 2.3, 0.6, 32);
-		const pool = new THREE.CircleGeometry(1.9, 32);
-		const spout = new THREE.CylinderGeometry(0.16, 0.24, 1.6, 12);
-		resources.add(basin).add(pool).add(spout);
-		const fountainZ = FRONT + 21;
-		mesh(basin, marble, 9, 0.3, fountainZ);
-		const water = mesh(pool, material(0x4f8fb0), 9, 0.56, fountainZ);
-		water.rotation.x = -Math.PI / 2;
-		mesh(spout, marble, 9, 1.1, fountainZ);
-		walls.push({ x: 9, z: fountainZ, width: 4.4, depth: 4.4 });
-		// the edges of the square: an unseen fence well inside the fog
+		way.scale.set(3, wayEnd - wayStart, 1);
+		// two houses on the square, one on each side of the way: the tournament hall and the class house
+		const houses = [
+			buildHouse('tournaments', -1, FRONT + 18),
+			buildHouse('classes', 1, FRONT + 18),
+		];
+
+		// the square is closed by a low stone wall: from the corners of the temple's face round to the far
+		// side, so the visitor cannot go round the temple to its back, which is not built to be seen
 		const farZ = FRONT + 34;
-		walls.push({ x: 0, z: farZ, width: 44, depth: 0.4 });
-		for (const side of [-1, 1]) walls.push({ x: side * 21, z: (FRONT + farZ) / 2, width: 0.4, depth: farZ - FRONT });
-		return { leaves };
+		const edge = 21;
+		const low = (x: number, z: number, width: number, depth: number) => {
+			walls.push({ x, z, width, depth });
+			box(limestone, x, 0.55, z, width, 1.1, depth);
+			box(marble, x, 1.14, z, width + 0.12, 0.1, depth + 0.12);
+		};
+		low(0, farZ, edge * 2 + 0.4, 0.4);
+		for (const side of [-1, 1]) {
+			low(side * edge, (FRONT + farZ) / 2, 0.4, farZ - FRONT);
+			// from the end of the temple's face to the side wall
+			low(side * (facade + edge) / 2, FRONT, edge - facade, 0.4);
+			// the face's ends turn a short way back, so its edge does not show as a thin board
+			wall(side * (facade - 0.15), FRONT - 1.5, 0.3, 3);
+		}
+		return { leaves, houses };
+	}
+
+	/** A house with a door towards the way; inside, what the house is for. */
+	function buildHouse(kind: WorldHouse, side: number, z: number) {
+		const width = 9;
+		const depth = 11;
+		const tall = 4.2;
+		const x = side * 13;
+		const door = x - side * (width / 2);
+		const back = x + side * (width / 2);
+		const doorway = 2.2;
+		const plaster = material(kind === 'tournaments' ? 0xd9c2a0 : 0xd6c7ad);
+		const trim = material(kind === 'tournaments' ? 0x8a3b2b : 0x2f5d7c);
+		const part = (px: number, pz: number, w: number, d: number) => {
+			walls.push({ x: px, z: pz, width: w, depth: d });
+			box(plaster, px, tall / 2, pz, w, tall, d);
+			box(shadowStone, px, 0.12, pz, w + 0.06, 0.24, d + 0.06);
+		};
+		// the walls: front and back across z, the far side, and the door side with its doorway
+		part(x, z - depth / 2, width, 0.3);
+		part(x, z + depth / 2, width, 0.3);
+		part(back, z, 0.3, depth);
+		const piece = (depth - doorway) / 2;
+		for (const end of [-1, 1]) part(door, z + end * (doorway / 2 + piece / 2), 0.3, piece);
+		box(plaster, door, (3 + tall) / 2, z, 0.3, tall - 3, doorway);
+		box(trim, door - side * 0.17, 3.12, z, 0.06, 0.24, doorway + 0.5);
+		for (const end of [-1, 1]) box(trim, door - side * 0.17, 1.5, z + end * (doorway / 2 + 0.12), 0.06, 3, 0.24);
+		// the floor, the ceiling and the roof
+		const inside = mesh(plane, roomFloor, x, 0.006, z);
+		inside.rotation.x = -Math.PI / 2;
+		inside.scale.set(width, depth, 1);
+		box(ivory, x, tall + 0.05, z, width + 0.3, 0.1, depth + 0.3);
+		const ridge = new THREE.Shape();
+		ridge.moveTo(-width / 2 - 0.5, 0);
+		ridge.lineTo(width / 2 + 0.5, 0);
+		ridge.lineTo(0, 1.8);
+		ridge.closePath();
+		const roofShape = new THREE.ExtrudeGeometry(ridge, { depth: depth + 0.8, bevelEnabled: false });
+		resources.add(roofShape);
+		mesh(roofShape, trim, x, tall + 0.1, z - depth / 2 - 0.4);
+		// the sign over the door, facing the way
+		plaque(options.houses[kind], false, door - side * 0.2, 3.65, z, -side * Math.PI / 2, 3.2);
+		const table = (tx: number, tz: number) => {
+			box(dark, tx, 0.72, tz, 1.2, 0.08, 1.2);
+			box(dark, tx, 0.36, tz, 0.16, 0.72, 0.16);
+			const top = mesh(plane, squares, tx, 0.77, tz);
+			top.rotation.x = -Math.PI / 2;
+			top.scale.set(0.9, 0.9, 1);
+			walls.push({ x: tx, z: tz, width: 1.2, depth: 1.2 });
+		};
+		if (kind === 'tournaments') {
+			// tables for the rounds, and the notice board on the far wall: the visitor's tournament
+			for (const tz of [-3, 0, 3]) table(x + side * 1.6, z + tz);
+			box(dark, back - side * 0.16, 2.35, z, 0.04, 2.75, 5.2);
+			noticeCanvas.width = 1024;
+			noticeCanvas.height = 512;
+			noticeMap = texture(noticeCanvas);
+			panel(material(0xffffff, noticeMap), back - side * 0.215, 2.35, z, 5, 2.5, -side * Math.PI / 2);
+			drawNotice(noticeCanvas, options.houses.tournaments, null);
+		} else {
+			// three demonstration boards on the far wall, side by side, each with its shelf of spare pieces
+			// below: the room is left empty, for standing before the boards and setting up positions
+			WALL_BOARD_SPOTS.forEach((offset, index) => {
+				const boardZ = z + offset;
+				const wallX = back - side * 0.17;
+				const yaw = -side * Math.PI / 2;
+				box(dark, back - side * 0.16, 2.45, boardZ, 0.04, 2.62, 2.62);
+				const canvas = document.createElement('canvas');
+				canvas.width = canvas.height = 512;
+				const map = texture(canvas);
+				// the picture stands clear of its wooden backing (whose face is at wallX - 0.01), else the two flicker
+				const face = panel(material(0xffffff, map), wallX - side * 0.035, 2.45, boardZ, 2.4, 2.4, yaw);
+				box(dark, back - side * 0.16, 0.7, boardZ, 0.04, 0.98, 2.52);
+				const trayCanvas = document.createElement('canvas');
+				trayCanvas.width = 512;
+				trayCanvas.height = 192;
+				const trayMap = texture(trayCanvas);
+				const tray = panel(material(0xffffff, trayMap), wallX - side * 0.035, 0.7, boardZ, 2.4, 0.9, yaw);
+				wallBoards.push({ face, tray, canvas, map, trayCanvas, trayMap, squares: wallBoardStart(index), selected: null, play: null });
+			});
+			drawWallBoards();
+		}
+		return { kind, x, z, width, depth };
 	}
 	// how far the door stands open, 0 shut to 1 wide open
 	let doorOpen = 0;
@@ -1514,6 +1861,59 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 			// the shut door closes the doorway; it opens before the visitor gets there
 			if (doorOpen < 0.6 && Math.abs(x) < DOORWAY / 2 && Math.abs(z - FRONT) < 0.15 + RADIUS) return true;
 			return walls.some((wall) => Math.abs(x - wall.x) < wall.width / 2 + RADIUS && Math.abs(z - wall.z) < wall.depth / 2 + RADIUS);
+		},
+		/**
+		 * A click at a wall board: a piece picked up, put down or taken off, a spare piece from the shelf,
+		 * or the shelf's start and clear buttons. False when the ray hits no board within reach.
+		 */
+		pickWallBoard(ray: Three.Raycaster, remove: boolean): boolean {
+			const targets = wallBoards.flatMap((board) => [board.face, board.tray]);
+			const hit = ray.intersectObjects(targets, false)[0];
+			if (!hit || hit.distance > 6 || !hit.uv) return false;
+			const board = wallBoards.find((item) => item.face === hit.object || item.tray === hit.object)!;
+			const x = hit.uv.x;
+			const y = 1 - hit.uv.y;
+			if (hit.object === board.face) {
+				// the frame is 16 of the 512 pixels on each side
+				const file = Math.floor((x * 512 - 16) / 60);
+				const rank = 7 - Math.floor((y * 512 - 16) / 60);
+				if (file < 0 || file > 7 || rank < 0 || rank > 7) return true;
+				if (board.play) playClick(board, rank * 8 + file);
+				else setUpClick(board, rank * 8 + file, remove);
+			} else {
+				const column = Math.floor(x * 8);
+				const row = Math.min(2, Math.floor(y * 3));
+				if (row === 2) {
+					if (board.play) stopPlaying(board);
+					else startPlaying(board, x < 0.5 ? 'w' : 'b');
+				} else if (board.play) {
+					// the shelf waits while a game is on
+					return true;
+				} else if (column >= 6) {
+					board.squares = row === 0 ? startSquares() : emptySquares();
+					board.selected = null;
+					options.onBoardNote(null);
+				} else if (board.selected?.kind === 'square') {
+					// a piece put back on the shelf leaves the board
+					board.squares[board.selected.index] = '';
+					board.selected = null;
+				} else {
+					const piece = (row === 0 ? 'w' : 'b') + SHELF[column];
+					board.selected = board.selected?.kind === 'spare' && board.selected.piece === piece ? null : { kind: 'spare', piece };
+				}
+			}
+			redrawWallBoard(board);
+			return true;
+		},
+		/** What the tournament hall's notice board shows: the visitor's tournament, or a line on how to make one. */
+		setNotice(notice: TournamentNotice | null) {
+			drawNotice(noticeCanvas, options.houses.tournaments, notice);
+			if (noticeMap) noticeMap.needsUpdate = true;
+		},
+		/** The house on the square the visitor is inside, if any. */
+		houseAt(x: number, z: number): WorldHouse | null {
+			const found = outside.houses.find((item) => Math.abs(x - item.x) < item.width / 2 && Math.abs(z - item.z) < item.depth / 2);
+			return found?.kind ?? null;
 		},
 		roomAt(x: number, z: number) {
 			if (Math.abs(x) <= HALL + 0.15 || z >= 0 || z <= back) return null;
@@ -2051,6 +2451,320 @@ function wrapAll(context: CanvasRenderingContext2D, text: string, width: number)
 }
 
 /** One tile of the floor: four slabs, two light and two grey-veined. */
+/** The tournament hall's notice board: a heading over a few lines, all already translated. */
+export interface TournamentNotice {
+	heading: string;
+	title: string;
+	lines: string[];
+	/** A green mark for a tournament under way. */
+	live: boolean;
+}
+
+/** Draws the notice board: the hall's name, then the visitor's tournament, or how to make one. */
+function drawNotice(canvas: HTMLCanvasElement, hall: string, notice: TournamentNotice | null): void {
+	const context = canvas.getContext('2d');
+	if (!context || !canvas.width) return;
+	const { width, height } = canvas;
+	context.fillStyle = '#2c3b2a';
+	context.fillRect(0, 0, width, height);
+	context.strokeStyle = '#c9a46a';
+	context.lineWidth = 10;
+	context.strokeRect(14, 14, width - 28, height - 28);
+	context.textAlign = 'center';
+	context.textBaseline = 'middle';
+	context.fillStyle = '#f3d5a0';
+	context.font = 'bold 44px Georgia, serif';
+	context.fillText(hall, width / 2, 70, width - 80);
+	context.fillStyle = '#c9a46a';
+	context.fillRect(120, 108, width - 240, 3);
+	if (!notice) return;
+	context.fillStyle = '#e8dcc2';
+	context.font = '28px sans-serif';
+	context.fillText(notice.heading, width / 2, 152, width - 80);
+	context.fillStyle = '#ffffff';
+	context.font = 'bold 52px Georgia, serif';
+	context.fillText(notice.title, width / 2, 222, width - 80);
+	context.font = '32px sans-serif';
+	notice.lines.forEach((line, index) => {
+		const y = 290 + index * 50;
+		context.fillStyle = index === 0 && notice.live ? '#9be07a' : '#e8dcc2';
+		context.fillText(line, width / 2, y, width - 80);
+	});
+}
+
+/** The three boards' places along the class house's far wall, from its middle. */
+const WALL_BOARD_SPOTS = [-3.4, 0, 3.4];
+/** The shelf under each board: the spare pieces, white above and black below. */
+const SHELF = ['K', 'Q', 'R', 'B', 'N', 'P'];
+const WALL_BOARD_KEY = 'world-wall-boards';
+const START_ROWS = ['RNBQKBNR', 'PPPPPPPP', '', '', '', '', 'pppppppp', 'rnbqkbnr'];
+
+interface WallBoard {
+	face: Three.Mesh;
+	tray: Three.Mesh;
+	canvas: HTMLCanvasElement;
+	map: Three.Texture;
+	trayCanvas: HTMLCanvasElement;
+	trayMap: Three.Texture;
+	/** 64 squares from a1 to h8, each '' or a piece such as 'wK' or 'bP'. */
+	squares: string[];
+	/** A piece picked up from a square, or a spare one from the shelf. */
+	selected: { kind: 'square'; index: number } | { kind: 'spare'; piece: string } | null;
+	/** A game from the set-up position against the computer, or null while setting up. */
+	play: WallBoardGame | null;
+}
+
+interface WallBoardGame {
+	chess: Chess;
+	/** The visitor's side; it moved first. */
+	color: 'w' | 'b';
+	thinking: boolean;
+	lastMove: [number, number] | null;
+	/** Where the picked-up piece may go. */
+	targets: number[];
+	round: number;
+}
+
+export interface WallBoardLabels {
+	start: string;
+	clear: string;
+	playWhite: string;
+	playBlack: string;
+	stop: string;
+}
+
+const squareName = (index: number) => ('abcdefgh'[index % 8] + (Math.floor(index / 8) + 1)) as Square;
+const squareIndex = (square: string) => (Number(square[1]) - 1) * 8 + 'abcdefgh'.indexOf(square[0]);
+
+/** The set-up squares as a FEN, with the given side to move and castling where king and rook are at home. */
+function squaresFen(squares: string[], turn: 'w' | 'b'): string {
+	const rows: string[] = [];
+	for (let rank = 7; rank >= 0; rank--) {
+		let row = '';
+		let empty = 0;
+		for (let file = 0; file < 8; file++) {
+			const piece = squares[rank * 8 + file];
+			if (!piece) {
+				empty++;
+				continue;
+			}
+			if (empty) row += empty;
+			empty = 0;
+			row += piece[0] === 'w' ? piece[1] : piece[1].toLowerCase();
+		}
+		rows.push(row + (empty || ''));
+	}
+	const at = (square: string, piece: string) => squares[squareIndex(square)] === piece;
+	let castling = '';
+	if (at('e1', 'wK') && at('h1', 'wR')) castling += 'K';
+	if (at('e1', 'wK') && at('a1', 'wR')) castling += 'Q';
+	if (at('e8', 'bK') && at('h8', 'bR')) castling += 'k';
+	if (at('e8', 'bK') && at('a8', 'bR')) castling += 'q';
+	return `${rows.join('/')} ${turn} ${castling || '-'} - 0 1`;
+}
+
+function chessSquares(chess: Chess): string[] {
+	const squares = emptySquares();
+	for (const row of chess.board()) {
+		for (const cell of row) if (cell) squares[squareIndex(cell.square)] = cell.color + cell.type.toUpperCase();
+	}
+	return squares;
+}
+
+/** How a wall-board game ended, as an English i18n key, or null while it goes on. */
+function endNote(play: WallBoardGame): string | null {
+	const chess = play.chess;
+	if (chess.isCheckmate()) return chess.turn() === play.color ? 'Checkmate: the computer wins.' : 'Checkmate: you win!';
+	if (chess.isStalemate()) return 'Stalemate: a draw.';
+	if (chess.isInsufficientMaterial()) return 'A draw: neither side can mate.';
+	if (chess.isThreefoldRepetition()) return 'A draw by repetition.';
+	if (chess.isDraw()) return 'A draw by the fifty-move rule.';
+	return null;
+}
+
+/** A board as it was left, or as it starts: the middle one in the start position, the side ones empty. */
+function wallBoardStart(index: number): string[] {
+	return loadWallBoards()?.[index] ?? (index === 1 ? startSquares() : emptySquares());
+}
+
+function emptySquares(): string[] {
+	return Array(64).fill('');
+}
+
+function startSquares(): string[] {
+	const squares: string[] = [];
+	for (let rank = 0; rank < 8; rank++) {
+		for (let file = 0; file < 8; file++) {
+			const letter = START_ROWS[rank][file];
+			squares.push(letter ? (letter === letter.toUpperCase() ? 'w' : 'b') + letter.toUpperCase() : '');
+		}
+	}
+	return squares;
+}
+
+function loadWallBoards(): (string[] | null)[] | null {
+	try {
+		const saved = JSON.parse(localStorage.getItem(WALL_BOARD_KEY) ?? 'null');
+		return Array.isArray(saved) ? saved.map((squares) => (Array.isArray(squares) && squares.length === 64 ? squares.map(String) : null)) : null;
+	} catch {
+		return null;
+	}
+}
+
+function saveWallBoards(boards: WallBoard[]): void {
+	try {
+		localStorage.setItem(WALL_BOARD_KEY, JSON.stringify(boards.map((board) => board.squares)));
+	} catch {
+		// a full storage keeps the boards only until the page is left
+	}
+}
+
+/** The piece pictures of the site's piece set, read from its stylesheet: the same pieces as on every board. */
+function loadPieceImages(images: Map<string, HTMLImageElement>, loaded: () => void): void {
+	const names: Record<string, string> = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight', P: 'pawn' };
+	const wrap = document.createElement('div');
+	wrap.className = 'cg-wrap';
+	wrap.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden';
+	document.body.append(wrap);
+	let waiting = 0;
+	for (const color of ['w', 'b']) {
+		for (const [letter, name] of Object.entries(names)) {
+			const piece = document.createElement('piece');
+			piece.className = `${name} ${color === 'w' ? 'white' : 'black'}`;
+			wrap.append(piece);
+			const url = /url\(["']?(.*?)["']?\)/.exec(getComputedStyle(piece).backgroundImage)?.[1];
+			if (!url) continue;
+			const image = new Image();
+			waiting++;
+			image.onload = () => {
+				images.set(color + letter, image);
+				if (--waiting === 0) loaded();
+			};
+			image.onerror = () => {
+				if (--waiting === 0) loaded();
+			};
+			image.src = url;
+		}
+	}
+	wrap.remove();
+}
+
+function drawPiece(context: CanvasRenderingContext2D, images: Map<string, HTMLImageElement>, piece: string, x: number, y: number, size: number): void {
+	const image = images.get(piece);
+	if (image) {
+		context.drawImage(image, x, y, size, size);
+		return;
+	}
+	// until the pictures load: the letter, in the piece's colour
+	context.fillStyle = piece[0] === 'w' ? '#ffffff' : '#111111';
+	context.strokeStyle = piece[0] === 'w' ? '#111111' : '#ffffff';
+	context.lineWidth = 2;
+	context.font = `bold ${size * 0.6}px serif`;
+	context.textAlign = 'center';
+	context.textBaseline = 'middle';
+	context.strokeText(piece[1], x + size / 2, y + size / 2);
+	context.fillText(piece[1], x + size / 2, y + size / 2);
+}
+
+/** Draws a wall board and its shelf: the squares with coordinates, the pieces, and what is in hand. */
+function drawWallBoard(board: WallBoard, images: Map<string, HTMLImageElement>, labels: WallBoardLabels): void {
+	const context = board.canvas.getContext('2d')!;
+	context.fillStyle = '#4a2f1f';
+	context.fillRect(0, 0, 512, 512);
+	for (let rank = 0; rank < 8; rank++) {
+		for (let file = 0; file < 8; file++) {
+			const x = 16 + file * 60;
+			const y = 16 + (7 - rank) * 60;
+			const index = rank * 8 + file;
+			context.fillStyle = (rank + file) % 2 ? '#f0d9b5' : '#b58863';
+			context.fillRect(x, y, 60, 60);
+			const play = board.play;
+			if (play?.lastMove?.includes(index)) {
+				context.fillStyle = 'rgba(205, 210, 106, 0.6)';
+				context.fillRect(x, y, 60, 60);
+			}
+			const piece = board.squares[index];
+			// a king in check glows red
+			if (play && piece === play.chess.turn() + 'K' && play.chess.isCheck()) {
+				context.fillStyle = 'rgba(220, 50, 40, 0.6)';
+				context.fillRect(x, y, 60, 60);
+			}
+			if (board.selected?.kind === 'square' && board.selected.index === index) {
+				context.fillStyle = 'rgba(240, 200, 60, 0.65)';
+				context.fillRect(x, y, 60, 60);
+			}
+			if (piece) drawPiece(context, images, piece, x + 2, y + 2, 56);
+			if (play?.targets.includes(index)) {
+				context.fillStyle = 'rgba(30, 60, 20, 0.45)';
+				context.beginPath();
+				if (piece) {
+					context.lineWidth = 6;
+					context.strokeStyle = 'rgba(30, 60, 20, 0.55)';
+					context.arc(x + 30, y + 30, 26, 0, Math.PI * 2);
+					context.stroke();
+				} else {
+					context.arc(x + 30, y + 30, 9, 0, Math.PI * 2);
+					context.fill();
+				}
+			}
+		}
+	}
+	context.fillStyle = '#f3d5a0';
+	context.font = '11px sans-serif';
+	context.textAlign = 'center';
+	context.textBaseline = 'middle';
+	for (let file = 0; file < 8; file++) context.fillText('abcdefgh'[file], 16 + file * 60 + 30, 504);
+	for (let rank = 0; rank < 8; rank++) context.fillText(String(rank + 1), 8, 16 + (7 - rank) * 60 + 30);
+	board.map.needsUpdate = true;
+
+	const tray = board.trayCanvas.getContext('2d')!;
+	tray.fillStyle = '#3c2922';
+	tray.fillRect(0, 0, 512, 192);
+	// while a game is on, the shelf rests: dimmed, with only the stop button lit
+	tray.globalAlpha = board.play ? 0.35 : 1;
+	for (let row = 0; row < 2; row++) {
+		for (let column = 0; column < 6; column++) {
+			const piece = (row === 0 ? 'w' : 'b') + SHELF[column];
+			const x = column * 64;
+			const y = row * 64;
+			tray.fillStyle = (row + column) % 2 ? '#5b3c2a' : '#684632';
+			tray.fillRect(x, y, 64, 64);
+			if (board.selected?.kind === 'spare' && board.selected.piece === piece) {
+				tray.fillStyle = 'rgba(240, 200, 60, 0.7)';
+				tray.fillRect(x, y, 64, 64);
+			}
+			drawPiece(tray, images, piece, x + 4, y + 4, 56);
+		}
+		// the two buttons: the start position and a clear board
+		const y = row * 64;
+		tray.fillStyle = row === 0 ? '#2f5d7c' : '#7c2f2f';
+		tray.fillRect(390, y + 4, 118, 56);
+		tray.fillStyle = '#f5e8cf';
+		tray.font = 'bold 17px sans-serif';
+		tray.textAlign = 'center';
+		tray.textBaseline = 'middle';
+		tray.fillText(row === 0 ? labels.start : labels.clear, 449, y + 32, 110);
+	}
+	tray.globalAlpha = 1;
+	// the third row: play the set-up position against the computer, or stop the game
+	tray.font = 'bold 20px sans-serif';
+	if (board.play) {
+		tray.fillStyle = '#7c2f2f';
+		tray.fillRect(4, 132, 504, 56);
+		tray.fillStyle = '#f5e8cf';
+		tray.fillText(labels.stop, 256, 160, 490);
+	} else {
+		for (const [index, color] of (['w', 'b'] as const).entries()) {
+			const x = index * 256;
+			tray.fillStyle = color === 'w' ? '#e9dcc4' : '#2a1d16';
+			tray.fillRect(x + 4, 132, 248, 56);
+			tray.fillStyle = color === 'w' ? '#2a1d16' : '#f5e8cf';
+			tray.fillText(color === 'w' ? labels.playWhite : labels.playBlack, x + 128, 160, 236);
+		}
+	}
+	board.trayMap.needsUpdate = true;
+}
+
 /** Short grass: green with lighter and darker blades. */
 function grassCanvas(): HTMLCanvasElement {
 	const canvas = document.createElement('canvas');

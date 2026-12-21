@@ -10,10 +10,14 @@ const MAX_LESSONS = 30;
 /** A Firestore timestamp as a date; `null` while a server timestamp is still pending. */
 const toDate = (value: unknown): Date | null => (value as { toDate?: () => Date } | null | undefined)?.toDate?.() ?? null;
 
+/** Stops a live listener. */
+export type Unwatch = () => void;
+
 /**
  * The live lesson of a class: `classes/{classId}/lessons/{lessonId}` with its `players` and `games`,
- * plus the openings a student has already used, `users/{uid}/openings/{id}`. Nothing here listens or
- * polls: the page reads once and again when asked. Rules: firestore.rules.
+ * plus the openings a student has already used, `users/{uid}/openings/{id}`. The page listens to the
+ * lesson, its players and its games with onSnapshot, so a move, a new round or a player's Ready shows on
+ * every screen as it is saved; nothing polls. Rules: firestore.rules.
  */
 @Service()
 export class LessonService {
@@ -40,6 +44,47 @@ export class LessonService {
 		return snapshot.docs.map((item) => this._toLesson(item.id, item.data())).filter((lesson) => lesson.status === 'finished');
 	}
 
+	/** The newest lesson as it changes: a new one started, or the open one finished. */
+	async watchLatest(classId: string, next: (lesson: LessonItem | null) => void, failed: (error: unknown) => void): Promise<Unwatch> {
+		const { db } = await this._context();
+		const { collection, limit, onSnapshot, orderBy, query } = await import('firebase/firestore');
+		return onSnapshot(
+			query(collection(db, 'classes', classId, 'lessons'), orderBy('createdAt', 'desc'), limit(1)),
+			(snapshot) => {
+				const found = snapshot.docs[0];
+				next(found ? this._toLesson(found.id, found.data({ serverTimestamps: 'estimate' })) : null);
+			},
+			failed,
+		);
+	}
+
+	/** The lesson's players as they join and press Ready. */
+	async watchPlayers(classId: string, lessonId: string, next: (players: LessonPlayer[]) => void, failed: (error: unknown) => void): Promise<Unwatch> {
+		const { db } = await this._context();
+		const { collection, onSnapshot } = await import('firebase/firestore');
+		return onSnapshot(
+			collection(db, 'classes', classId, 'lessons', lessonId, 'players'),
+			(snapshot) => next(snapshot.docs.map((item) => this._toPlayer(item.id, item.data()))),
+			failed,
+		);
+	}
+
+	/** The lesson's games as rounds start and moves are made. */
+	async watchGames(classId: string, lessonId: string, next: (games: LessonGame[]) => void, failed: (error: unknown) => void): Promise<Unwatch> {
+		const { db } = await this._context();
+		const { collection, limit, onSnapshot, query } = await import('firebase/firestore');
+		return onSnapshot(
+			query(collection(db, 'classes', classId, 'lessons', lessonId, 'games'), limit(MAX_GAMES)),
+			(snapshot) =>
+				next(
+					snapshot.docs
+						.map((item) => this._toGame(item.id, item.data({ serverTimestamps: 'estimate' })))
+						.sort((a, b) => a.round - b.round || a.whiteName.localeCompare(b.whiteName)),
+				),
+			failed,
+		);
+	}
+
 	/** Owner only. */
 	async start(classId: string): Promise<LessonItem> {
 		const { db } = await this._context();
@@ -59,12 +104,16 @@ export class LessonService {
 		const { db } = await this._context();
 		const { collection, getDocs } = await import('firebase/firestore');
 		const snapshot = await getDocs(collection(db, 'classes', classId, 'lessons', lessonId, 'players'));
-		return snapshot.docs.map((item) => ({
-			uid: item.id,
-			name: String(item.data()['name'] ?? ''),
-			openingId: String(item.data()['openingId'] ?? ''),
-			ready: item.data()['ready'] === true,
-		}));
+		return snapshot.docs.map((item) => this._toPlayer(item.id, item.data()));
+	}
+
+	private _toPlayer(uid: string, data: Record<string, unknown>): LessonPlayer {
+		return {
+			uid,
+			name: String(data['name'] ?? ''),
+			openingId: String(data['openingId'] ?? ''),
+			ready: data['ready'] === true,
+		};
 	}
 
 	async games(classId: string, lessonId: string): Promise<LessonGame[]> {
