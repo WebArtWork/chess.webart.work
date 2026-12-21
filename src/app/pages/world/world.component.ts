@@ -13,7 +13,7 @@ import type { ScrollBlock, ScrollText, TableGameState, WalkMode, WorldScene } fr
 import { bookMove, KEEPER_STYLE, MASTER_STYLES, pickMove } from '../../feature/world/world.styles';
 import { topicPuzzles } from '../../feature/world/world.puzzles';
 import { CoinsService } from '../../feature/coins/coins.service';
-import { loadProgress, loadSeen, rankOf, saveSeen, TEMPLE_REWARD, ROOM_PUZZLES, roomOf, roomShare, saveProgress, templeShare, WorldProgress } from '../../feature/world/world.progress';
+import { loadProgress, loadSeen, RANK_REWARD, rankOf, saveSeen, TEMPLE_REWARD, ROOM_PUZZLES, roomOf, roomShare, saveProgress, templeShare, WorldProgress } from '../../feature/world/world.progress';
 import { GameService } from '../../feature/game/game.service';
 import { CATEGORY_LABELS, THEME_LABELS } from '../../feature/game/game.const';
 import { PuzzleRun } from '../../feature/game/puzzle.run';
@@ -149,11 +149,12 @@ export class WorldComponent {
 	});
 	/** Sitting at a table, for a game or puzzles: the board takes the view. */
 	protected readonly seated = computed(() => !!this.game() || !!this.puzzles());
-	/** The coins just given for completing the temple, shown for a moment. */
-	protected readonly reward = signal<number | null>(null);
+	/** Coins just given, and what for, shown for a moment. */
+	protected readonly reward = signal<{ title: string; amount: number } | null>(null);
 	private _rewardTimer: ReturnType<typeof setTimeout> | null = null;
 	/** A new rank just reached, shown for a moment. */
 	protected readonly rankUp = signal<string | null>(null);
+	protected readonly rankReward = RANK_REWARD;
 	private _rankUpTimer: ReturnType<typeof setTimeout> | null = null;
 	/** The settings window, opened by the gear. */
 	protected readonly settingsOpen = signal(false);
@@ -210,9 +211,22 @@ export class WorldComponent {
 			untracked(() => {
 				coins.add(TEMPLE_REWARD);
 				this._saveProgress({ ...progress, rewarded: true });
-				this.reward.set(TEMPLE_REWARD);
-				if (this._rewardTimer) clearTimeout(this._rewardTimer);
-				this._rewardTimer = setTimeout(() => this.reward.set(null), 6000);
+				this._showReward('The temple is complete!', TEMPLE_REWARD);
+			});
+		});
+		// every new rank level: 50 coins, once per level. Levels reached before this reward existed are
+		// paid on the next visit
+		effect(() => {
+			const progress = this.progress();
+			const level = rankOf(progress.solved).level;
+			const paid = progress.rankPaid ?? 1;
+			if (level <= paid) return;
+			untracked(() => {
+				const amount = (level - paid) * RANK_REWARD;
+				coins.add(amount);
+				this._saveProgress({ ...progress, rankPaid: level });
+				// a rank just reached says so in its own message, with the coins
+				if (!this.rankUp()) this._showReward('Coins for your ranks in the temple', amount);
 			});
 		});
 		// the candles over the doors follow the progress: lit for a lesson read, blue for its puzzles done
@@ -409,6 +423,12 @@ export class WorldComponent {
 		const room = roomOf(progress, slug);
 		if (room.read) return;
 		this._saveProgress({ ...progress, rooms: { ...progress.rooms, [slug]: { ...room, read: true } } });
+	}
+
+	private _showReward(title: string, amount: number): void {
+		this.reward.set({ title, amount });
+		if (this._rewardTimer) clearTimeout(this._rewardTimer);
+		this._rewardTimer = setTimeout(() => this.reward.set(null), 6000);
 	}
 
 	/** A puzzle solved at a room's table: it counts for the room and for the rank. */

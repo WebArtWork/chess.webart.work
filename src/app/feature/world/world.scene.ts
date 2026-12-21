@@ -140,6 +140,9 @@ const BAY = 8;
 const HEIGHT = 5.6;
 const DOOR = 2.35;
 const FRONT = 7;
+/** The temple's way out: a double door in the middle of the front wall. */
+const DOORWAY = 2.4;
+const DOOR_HEIGHT = 3.7;
 const EYE = 1.68;
 const RADIUS = 0.25;
 // a little faster, since the hall got longer with the bigger rooms
@@ -176,6 +179,31 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	// models from the GLBs that exist; the rest of the objects are drawn from code until theirs arrive
 	const models = await loadModels(THREE);
 	const temple = buildTemple(THREE, scene, options, models);
+	// the sky over the street: it goes with the visitor, behind everything else. Indoors the thick fog
+	// hides it (the far end of the hall must not open onto the sky); the fog thins towards the door
+	const skyCanvas = document.createElement('canvas');
+	skyCanvas.width = 2;
+	skyCanvas.height = 256;
+	const skyContext = skyCanvas.getContext('2d')!;
+	const skyGradient = skyContext.createLinearGradient(0, 0, 0, 256);
+	skyGradient.addColorStop(0, '#4f86c2');
+	skyGradient.addColorStop(0.45, '#9cc3e2');
+	skyGradient.addColorStop(0.5, '#dce7e6');
+	skyGradient.addColorStop(1, '#b9c9a4');
+	skyContext.fillStyle = skyGradient;
+	skyContext.fillRect(0, 0, 2, 256);
+	const skyMap = new THREE.CanvasTexture(skyCanvas);
+	skyMap.colorSpace = THREE.SRGBColorSpace;
+	const sky = new THREE.Mesh(
+		new THREE.SphereGeometry(58, 32, 16),
+		new THREE.MeshBasicMaterial({ map: skyMap, side: THREE.BackSide, depthWrite: false }),
+	);
+	sky.renderOrder = -1;
+	scene.add(sky);
+	const fog = scene.fog as Three.FogExp2;
+	const indoorFog = new THREE.Color(0x30241e);
+	const outdoorFog = new THREE.Color(0xc9dae0);
+	let outdoors = -1;
 	const held = new Set<string>();
 	const events = new AbortController();
 	const listener = { signal: events.signal };
@@ -945,6 +973,13 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 				done?.();
 			}
 		}
+		sky.position.copy(here);
+		const open = THREE.MathUtils.clamp((here.z - FRONT + 4) / 6, 0, 1);
+		if (open !== outdoors) {
+			outdoors = open;
+			fog.color.lerpColors(indoorFog, outdoorFog, open);
+			fog.density = THREE.MathUtils.lerp(0.037, 0.008, open);
+		}
 		// the keepers breathe and turn, so the hall is drawn every frame
 		temple.animate(time / 1000, dt, here, talking);
 		renderer.render(scene, camera);
@@ -1006,6 +1041,9 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 			observer.disconnect();
 			renderer.setAnimationLoop(null);
 			temple.dispose();
+			sky.geometry.dispose();
+			(sky.material as Three.Material).dispose();
+			skyMap.dispose();
 			renderer.dispose();
 			canvas.remove();
 		},
@@ -1239,6 +1277,8 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 		scene.add(copy);
 		return true;
 	};
+	const knocker = new THREE.TorusGeometry(0.09, 0.018, 8, 20);
+	resources.add(knocker);
 	const column = (x: number, z: number) => {
 		if (!place('architecture/column-doric', x, 0, z)) {
 			box(shadowStone, x, 0.1, z, 0.78, 0.2, 0.78);
@@ -1286,7 +1326,8 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 			box(gold, x, HEIGHT - 0.19, z, 0.22, 0.1, 0.32);
 		}
 	}
-	wall(0, FRONT, hallWidth + 0.3, 0.3);
+	// ---------- the way out: a double door in the front wall, and the street before the temple
+	const outside = buildOutside();
 	wall(0, back, hallWidth + 0.3, 0.3);
 	plaque(options.heading, false, 0, 3.28, back + 0.17, 0, 5.3);
 
@@ -1369,8 +1410,109 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 		}
 	}
 
+	function buildOutside() {
+		const half = DOORWAY / 2;
+		const facade = HALL + DEPTH + 0.3;
+		// the front wall, its doorway open up to the lintel
+		for (const side of [-1, 1]) {
+			const inner = half;
+			const outer = hallWidth / 2 + 0.15;
+			wall(side * (inner + outer) / 2, FRONT, outer - inner, 0.3);
+			// the temple's face runs on past the hall, in front of the first rooms
+			wall(side * (outer + facade) / 2, FRONT, facade - outer, 0.3);
+		}
+		box(limestone, 0, (DOOR_HEIGHT + HEIGHT) / 2, FRONT, DOORWAY, HEIGHT - DOOR_HEIGHT, 0.3);
+		// the frame round the doorway, on both faces
+		for (const face of [-1, 1]) {
+			const z = FRONT + face * 0.17;
+			box(marble, 0, DOOR_HEIGHT + 0.12, z, DOORWAY + 0.5, 0.24, 0.06);
+			for (const side of [-1, 1]) box(marble, side * (half + 0.13), DOOR_HEIGHT / 2, z, 0.26, DOOR_HEIGHT, 0.06);
+		}
+		plaque(options.heading, false, 0, DOOR_HEIGHT + 0.85, FRONT + 0.2, 0, 4.2);
+
+		// two bronze-studded wooden leaves that swing outwards as the visitor comes near
+		const wood = material(0x5b3a24);
+		const leaves: Three.Group[] = [];
+		for (const side of [-1, 1]) {
+			const hinge = new THREE.Group();
+			hinge.position.set(side * half, 0, FRONT);
+			scene.add(hinge);
+			const leaf = -side * half / 2;
+			box(wood, leaf, DOOR_HEIGHT / 2, 0, half - 0.02, DOOR_HEIGHT - 0.02, 0.1, hinge);
+			for (const y of [0.9, 2.6]) box(gold, leaf, y, 0, half - 0.2, 0.07, 0.13, hinge);
+			for (const face of [-1, 1]) {
+				const ring = mesh(knocker, gold, -side * (half - 0.22), 1.35, face * 0.08, hinge);
+				ring.rotation.y = Math.PI / 2;
+			}
+			leaves.push(hinge);
+		}
+		// where the open leaves stand, against the outer face of the wall
+		for (const side of [-1, 1]) walls.push({ x: side * (half + 0.05), z: FRONT + half / 2 + 0.15, width: 0.16, depth: half });
+
+		// the porch: six columns under a pediment
+		const porch = 2.8;
+		for (const x of [-6.1, -4, -1.9, 1.9, 4, 6.1]) column(x, FRONT + porch);
+		const porchFloor = mesh(plane, floor, 0, 0.004, FRONT + porch / 2 + 0.3);
+		porchFloor.rotation.x = -Math.PI / 2;
+		porchFloor.scale.set(14.4, porch + 0.6, 1);
+		box(shadowStone, 0, 0.06, FRONT + porch + 0.55, 14.6, 0.12, 0.5);
+		box(marble, 0, 5.2, FRONT + porch / 2, 14, 0.7, porch + 0.8);
+		box(red, 0, 5.2, FRONT + porch + 0.42, 14, 0.18, 0.02);
+		const pediment = new THREE.Shape();
+		pediment.moveTo(-7.2, 0);
+		pediment.lineTo(7.2, 0);
+		pediment.lineTo(0, 1.9);
+		pediment.closePath();
+		const gableShape = new THREE.ExtrudeGeometry(pediment, { depth: porch + 0.8, bevelEnabled: false });
+		resources.add(gableShape);
+		mesh(gableShape, limestone, 0, 5.55, FRONT - 0.4);
+		const tympanum = new THREE.ShapeGeometry(pediment);
+		resources.add(tympanum);
+		const inset = mesh(tympanum, blue, 0, 5.75, FRONT + porch + 0.41);
+		inset.scale.set(0.82, 0.7, 1);
+
+		// the ground: grass, a paved way from the steps, cypresses and a fountain
+		const grass = mesh(plane, material(0x7d9454, texture(grassCanvas(), 30, 30)), 0, -0.02, FRONT + 30);
+		grass.rotation.x = -Math.PI / 2;
+		grass.scale.set(110, 60, 1);
+		const way = mesh(plane, material(0xd8c4a2, texture(marbleTiles(), 1.5, 12)), 0, -0.005, FRONT + porch + 13.5);
+		way.rotation.x = -Math.PI / 2;
+		way.scale.set(3, 25, 1);
+		const bark = material(0x5a4030);
+		const needles = material(0x2f4a2c);
+		const trunk = new THREE.CylinderGeometry(0.12, 0.16, 1, 8);
+		const crown = new THREE.ConeGeometry(0.75, 4.6, 10);
+		resources.add(trunk).add(crown);
+		for (let z = FRONT + 7; z <= FRONT + 31; z += 4.5) {
+			for (const x of [-4, 4]) {
+				mesh(trunk, bark, x, 0.5, z);
+				mesh(crown, needles, x, 3.1, z);
+				walls.push({ x, z, width: 0.6, depth: 0.6 });
+			}
+		}
+		const basin = new THREE.CylinderGeometry(2.1, 2.3, 0.6, 32);
+		const pool = new THREE.CircleGeometry(1.9, 32);
+		const spout = new THREE.CylinderGeometry(0.16, 0.24, 1.6, 12);
+		resources.add(basin).add(pool).add(spout);
+		const fountainZ = FRONT + 21;
+		mesh(basin, marble, 9, 0.3, fountainZ);
+		const water = mesh(pool, material(0x4f8fb0), 9, 0.56, fountainZ);
+		water.rotation.x = -Math.PI / 2;
+		mesh(spout, marble, 9, 1.1, fountainZ);
+		walls.push({ x: 9, z: fountainZ, width: 4.4, depth: 4.4 });
+		// the edges of the square: an unseen fence well inside the fog
+		const farZ = FRONT + 34;
+		walls.push({ x: 0, z: farZ, width: 44, depth: 0.4 });
+		for (const side of [-1, 1]) walls.push({ x: side * 21, z: (FRONT + farZ) / 2, width: 0.4, depth: farZ - FRONT });
+		return { leaves };
+	}
+	// how far the door stands open, 0 shut to 1 wide open
+	let doorOpen = 0;
+
 	return {
 		blocked(x: number, z: number) {
+			// the shut door closes the doorway; it opens before the visitor gets there
+			if (doorOpen < 0.6 && Math.abs(x) < DOORWAY / 2 && Math.abs(z - FRONT) < 0.15 + RADIUS) return true;
 			return walls.some((wall) => Math.abs(x - wall.x) < wall.width / 2 + RADIUS && Math.abs(z - wall.z) < wall.depth / 2 + RADIUS);
 		},
 		roomAt(x: number, z: number) {
@@ -1456,6 +1598,14 @@ function buildTemple(THREE: ThreeModule, scene: Three.Scene, options: WorldOptio
 		},
 		animate(seconds: number, dt: number, visitor: Three.Vector3, talking: string | null) {
 			clock = seconds;
+			// the door opens as the visitor comes near it, from either side, and closes behind them
+			const wanted = Math.hypot(visitor.x, visitor.z - FRONT) < 3.4 ? 1 : 0;
+			if (doorOpen !== wanted) {
+				doorOpen = wanted ? Math.min(1, doorOpen + dt * 1.6) : Math.max(0, doorOpen - dt * 0.9);
+				const swing = doorOpen * doorOpen * (3 - 2 * doorOpen) * 1.5;
+				outside.leaves[0].rotation.y = -swing;
+				outside.leaves[1].rotation.y = swing;
+			}
 			// the lesson goes on by itself: a new page every few seconds, and it stays on the last one
 			if (written && written.page < written.pages.length - 1 && seconds - written.since >= this.pageSeconds) {
 				written.page++;
@@ -1901,6 +2051,21 @@ function wrapAll(context: CanvasRenderingContext2D, text: string, width: number)
 }
 
 /** One tile of the floor: four slabs, two light and two grey-veined. */
+/** Short grass: green with lighter and darker blades. */
+function grassCanvas(): HTMLCanvasElement {
+	const canvas = document.createElement('canvas');
+	canvas.width = canvas.height = 128;
+	const context = canvas.getContext('2d')!;
+	context.fillStyle = '#7d9454';
+	context.fillRect(0, 0, 128, 128);
+	for (let index = 0; index < 900; index++) {
+		const light = 40 + Math.random() * 30;
+		context.fillStyle = `hsl(${80 + Math.random() * 25}, 35%, ${light}%)`;
+		context.fillRect(Math.random() * 128, Math.random() * 128, 1, 2 + Math.random() * 3);
+	}
+	return canvas;
+}
+
 function marbleTiles(): HTMLCanvasElement {
 	const canvas = document.createElement('canvas');
 	canvas.width = canvas.height = 256;

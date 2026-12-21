@@ -20,10 +20,14 @@ export interface WorldProgress {
 	solved: number;
 	/** The reward for the whole temple has been given (once). */
 	rewarded?: boolean;
+	/** The highest rank level already paid for in coins; the first rank, Visitor, is free. */
+	rankPaid?: number;
 }
 
 /** Coins for completing the whole temple: every lesson read and every room's puzzles solved. */
 export const TEMPLE_REWARD = 100;
+/** Coins for every new rank level reached in the temple. */
+export const RANK_REWARD = 50;
 
 /** The ranks, by puzzles solved; each name is an English i18n key. */
 export const RANKS = [
@@ -36,6 +40,7 @@ export const RANKS = [
 	{ solved: 120, name: 'Master of the temple' },
 	{ solved: 180, name: 'Grandmaster of the temple' },
 	{ solved: 250, name: 'Keeper of the temple' },
+	{ solved: 350, name: 'God of the temple' },
 ];
 
 export function loadProgress(): WorldProgress {
