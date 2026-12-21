@@ -533,5 +533,35 @@
 		"route": "/theory/chess-basics",
 		"mode": "built-in image_gen",
 		"prompt": "Use case: ads-marketing. Asset type: Open Graph social share cover for Chess training. Generate ONE landscape image, aspect ratio 1200:630. Premium minimalist editorial 3D render, ivory and charcoal Staunton chess pieces on cool off-white background, restrained cobalt blue accent, soft studio light. Clean black Inter-style typography, readable title on left with sensible line breaks, sculptural chess scene on right. Small brand text \"Chess training\" above title. Generous 70px safe margins on all sides. No other text, no watermarks, no UI screenshots. Text (verbatim): \"Chess basics\". Scene: a restrained chess still life specifically communicating this page subject: Learning how the pieces move and how a game is written down. A full set of ivory pieces in a neat row from pawn to king, beside a cobalt blue pencil resting on a blank score sheet without any writing. Use chess pieces, board squares and simple symbolic props; no portraits of named players."
+	},
+	{
+		"file": "src/assets/seo/world.jpg",
+		"route": "/world",
+		"mode": "html render (headless Chrome)",
+		"prompt": "Flat Open Graph cover for Chess training, 1200x630: off-white background, blue chessboard floor, the app knight logo on a white card with a blue \"3D\" badge and a white \"Walk\" badge, title \"Chess world\"."
+	},
+	{
+		"file": "src/assets/seo/world-library.jpg",
+		"route": "/world/library",
+		"mode": "html render (headless Chrome)",
+		"prompt": "Flat Open Graph cover for Chess training, 1200x630: off-white background, blue chessboard floor, the app knight logo on a white card with a blue \"3D\" badge and a white \"Lessons\" badge, title \"Chess library\"."
+	},
+	{
+		"file": "src/assets/seo/online.jpg",
+		"route": "/online",
+		"mode": "html render (headless Chrome)",
+		"prompt": "Flat Open Graph cover for Chess training, 1200x630: off-white background, blue chessboard floor, the app knight logo on a white card with a blue \"VS\" badge and a white \"Friends\" badge, title \"Play online\"."
+	},
+	{
+		"file": "src/assets/seo/tournament.jpg",
+		"route": "/tournament",
+		"mode": "html render (headless Chrome)",
+		"prompt": "Flat Open Graph cover for Chess training, 1200x630: off-white background, blue chessboard floor, the app knight logo on a white card with a blue \"1st\" badge and a white \"Join\" badge, title \"Chess tournament\"."
+	},
+	{
+		"file": "src/assets/seo/tournament-create.jpg",
+		"route": "/tournament/create",
+		"mode": "html render (headless Chrome)",
+		"prompt": "Flat Open Graph cover for Chess training, 1200x630: off-white background, blue chessboard floor, the app knight logo on a white card with a blue \"+\" badge and a white \"Invite\" badge, title \"New tournament\"."
 	}
 ]

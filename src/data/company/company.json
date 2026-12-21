@@ -368,30 +368,30 @@
 		"/online": {
 			"title": "Play chess online with friends and classes",
 			"description": "Join tournaments in your chess classes, see when the next one starts and add friends by their nick.",
-			"image": "/seo/class.jpg"
+			"image": "/seo/online.jpg"
 		},
 		"/tournament/create": {
 			"title": "Create a chess tournament with friends",
 			"description": "Start a chess tournament without a class: pick the clock, invite friends by nick or share the link.",
-			"image": "/seo/class-create.jpg",
+			"image": "/seo/tournament-create.jpg",
 			"robots": "noindex, nofollow"
 		},
 		"/tournament": {
 			"title": "Join a chess tournament",
 			"description": "You are invited to a chess tournament. Sign in and join with one tap.",
-			"image": "/seo/lesson.jpg",
+			"image": "/seo/tournament.jpg",
 			"robots": "noindex, nofollow"
 		},
 		"/world/library": {
 			"title": "Chess library in 3D",
 			"description": "A Greek marble hall with a door to every chess theory lesson.",
-			"image": "/seo/theory.jpg",
+			"image": "/seo/world-library.jpg",
 			"robots": "noindex, nofollow"
 		},
 		"/world": {
 			"title": "Chess world in 3D",
 			"description": "Walk around a small 3D island with a giant chessboard and Staunton pieces in the starting position.",
-			"image": "/seo/game.jpg",
+			"image": "/seo/world.jpg",
 			"robots": "noindex, nofollow"
 		},
 		"/classes": {
