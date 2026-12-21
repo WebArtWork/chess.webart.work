@@ -16,7 +16,10 @@
 							<input #serverInput class="min-w-0 flex-1 rounded bg-[#120c09] px-2 py-1 text-[11px] text-[#f5e8cf]" readonly [value]="serverLink()" (focus)="$any($event.target).select()" [attr.aria-label]="'Server link' | t" />
 							<button type="button" class="rounded bg-[#e7c795] px-2 py-1 font-bold text-[#2b1d14] hover:bg-[#f4ddb8]" (click)="copyServer(serverInput)">{{ (copiedServer() ? 'Copied' : 'Copy') | t }}</button>
 						</span>
-						<button type="button" class="self-start text-[#dec9ab] underline hover:text-[#f5e8cf]" (click)="playAlone()">{{ 'Leave the server' | t }}</button>
+						<span class="flex flex-wrap gap-x-3">
+							<button type="button" class="text-[#dec9ab] underline hover:text-[#f5e8cf]" (click)="playTogether()">{{ 'New server' | t }}</button>
+							<button type="button" class="text-[#dec9ab] underline hover:text-[#f5e8cf]" (click)="playAlone()">{{ 'Leave the server' | t }}</button>
+						</span>
 					}
 					@for (peer of peers(); track peer.id) {
 						<span class="truncate text-[#f5e8cf]">{{ peer.name }}</span>

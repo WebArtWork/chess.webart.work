@@ -25,6 +25,7 @@ import { GameService } from '../../feature/game/game.service';
 import { CATEGORY_LABELS, THEME_LABELS } from '../../feature/game/game.const';
 import { PuzzleRun } from '../../feature/game/puzzle.run';
 import type { CatalogPuzzle } from '../../feature/game/game.interface';
+import { companyProfile } from '../../feature/company/company.data';
 import { AuthService } from '../../feature/auth/auth.service';
 import type { ClassItem } from '../../feature/classroom/classroom.interface';
 import { ClassesService } from '../../feature/classroom/classes.service';
@@ -180,9 +181,13 @@ export class WorldComponent {
 		if (this.shared()) void this._router.navigate(['/world'], { replaceUrl: true });
 	}
 
-	/** Opens a new server: the link now carries it, and the panel offers it to copy for a friend. */
+	/**
+	 * Opens a new server: every time a new random id, so no two servers ever share a link and the friend
+	 * lands on this one. The link now carries it, and the panel offers it to copy.
+	 */
 	protected playTogether(): void {
 		this.chooseMode.set(false);
+		this.copiedServer.set(false);
 		void this._router.navigate(['/world'], { queryParams: { s: newServerId() }, replaceUrl: true });
 	}
 
@@ -218,7 +223,11 @@ export class WorldComponent {
 	});
 	protected readonly confirmDelete = signal(false);
 	protected readonly deleting = signal(false);
-	protected readonly origin = typeof location === 'undefined' ? '' : location.origin;
+	/**
+	 * The site's own address for the links sent to others (a friend, a tournament's players): never this
+	 * page's address, which on a developer's machine is localhost and leads a friend nowhere.
+	 */
+	protected readonly origin = companyProfile.siteUrl;
 	/** What the keeper being talked to says (it is written on the wall); null while nobody talks or it loads. */
 	protected readonly speech = signal<KeeperSpeech | null>(null);
 	protected readonly pageChoices = PAGE_CHOICES;
