@@ -1,7 +1,17 @@
 <section class="mx-auto flex w-full max-w-[72rem] flex-col gap-8 px-4 pb-8 pt-4 sm:px-6 lg:h-full lg:gap-2 lg:pb-4 lg:pt-2">
-	<div>
-		<h1 class="text-xl font-semibold tracking-tight">{{ 'Dashboard' | t }}</h1>
-		<p class="mt-0.5 text-sm text-mute">{{ 'Your weekly plan to get better at chess.' | t }}</p>
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<div>
+			<h1 class="text-xl font-semibold tracking-tight">{{ 'Dashboard' | t }}</h1>
+			<p class="mt-0.5 text-sm text-mute">{{ 'Your weekly plan to get better at chess.' | t }}</p>
+		</div>
+		<!-- coins from big achievements; the World's temple gives the first ones -->
+		<a class="ds-card flex-row! items-center gap-2 px-3 py-2 no-underline!" routerLink="/world" [attr.aria-label]="'{count} coins' | t: { count: coins() }">
+			<span class="grid size-7 place-items-center rounded-full bg-amber-400 text-sm font-bold text-amber-950 ring-2 ring-amber-600/40" aria-hidden="true">¢</span>
+			<span class="flex flex-col leading-tight">
+				<span class="font-semibold">{{ coins() }}</span>
+				<span class="text-xs text-mute">{{ 'coins' | t }}</span>
+			</span>
+		</a>
 	</div>
 
 	<div class="grid gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-[1fr_1fr_1.4fr] lg:grid-rows-[auto_1fr] lg:content-start lg:items-start lg:gap-x-6 lg:gap-y-4 lg:overflow-y-auto">

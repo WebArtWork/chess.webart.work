@@ -12,7 +12,8 @@ import { EngineService } from '../../feature/chess/engine.service';
 import type { ScrollBlock, ScrollText, TableGameState, WalkMode, WorldScene } from '../../feature/world/world.scene';
 import { bookMove, KEEPER_STYLE, MASTER_STYLES, pickMove } from '../../feature/world/world.styles';
 import { topicPuzzles } from '../../feature/world/world.puzzles';
-import { loadProgress, rankOf, ROOM_PUZZLES, roomOf, roomShare, saveProgress, templeShare, WorldProgress } from '../../feature/world/world.progress';
+import { CoinsService } from '../../feature/coins/coins.service';
+import { loadProgress, loadSeen, rankOf, saveSeen, TEMPLE_REWARD, ROOM_PUZZLES, roomOf, roomShare, saveProgress, templeShare, WorldProgress } from '../../feature/world/world.progress';
 import { GameService } from '../../feature/game/game.service';
 import { CATEGORY_LABELS, THEME_LABELS } from '../../feature/game/game.const';
 import { PuzzleRun } from '../../feature/game/puzzle.run';
@@ -64,6 +65,18 @@ export interface TablePuzzles {
 	answerTo: string | null;
 	/** Hints taken in this puzzle: 1 the idea, 2 the piece to move as well. */
 	clues: number;
+}
+
+/** Reorders puzzles so two from the same game do not come one after the other: their positions look alike. */
+function spreadGames(puzzles: CatalogPuzzle[]): CatalogPuzzle[] {
+	const left = [...puzzles];
+	const result: CatalogPuzzle[] = [];
+	while (left.length) {
+		const previous = result.at(-1)?.game;
+		const index = Math.max(0, left.findIndex((puzzle) => puzzle.game !== previous));
+		result.push(...left.splice(index, 1));
+	}
+	return result;
 }
 
 /** A shuffled copy, so each visit to a table starts on other puzzles. */
@@ -136,6 +149,9 @@ export class WorldComponent {
 	});
 	/** Sitting at a table, for a game or puzzles: the board takes the view. */
 	protected readonly seated = computed(() => !!this.game() || !!this.puzzles());
+	/** The coins just given for completing the temple, shown for a moment. */
+	protected readonly reward = signal<number | null>(null);
+	private _rewardTimer: ReturnType<typeof setTimeout> | null = null;
 	/** A new rank just reached, shown for a moment. */
 	protected readonly rankUp = signal<string | null>(null);
 	private _rankUpTimer: ReturnType<typeof setTimeout> | null = null;
@@ -186,6 +202,19 @@ export class WorldComponent {
 			measure();
 			onCleanup(() => observer.disconnect());
 		});
+		// the whole temple done: 100 coins, once, shown on the Dashboard
+		const coins = inject(CoinsService);
+		effect(() => {
+			const progress = this.progress();
+			if (progress.rewarded || templeShare(progress, LESSONS.map((card) => card.slug)) < 1) return;
+			untracked(() => {
+				coins.add(TEMPLE_REWARD);
+				this._saveProgress({ ...progress, rewarded: true });
+				this.reward.set(TEMPLE_REWARD);
+				if (this._rewardTimer) clearTimeout(this._rewardTimer);
+				this._rewardTimer = setTimeout(() => this.reward.set(null), 6000);
+			});
+		});
 		// the candles over the doors follow the progress: lit for a lesson read, blue for its puzzles done
 		effect(() => {
 			const progress = this.progress();
@@ -234,6 +263,7 @@ export class WorldComponent {
 			this._scene?.dispose();
 			this.run()?.dispose();
 			if (this._rankUpTimer) clearTimeout(this._rankUpTimer);
+			if (this._rewardTimer) clearTimeout(this._rewardTimer);
 		});
 
 		afterNextRender(() => zone.runOutsideAngular(async () => {
@@ -306,7 +336,16 @@ export class WorldComponent {
 		const catalog = await this._games.catalog();
 		const current = this.puzzles();
 		if (current?.slug !== card.slug) return;
-		const pool = shuffle(topicPuzzles(card, catalog?.puzzles ?? []));
+		const topic = topicPuzzles(card, catalog?.puzzles ?? []);
+		// the puzzles not seen yet; once the whole topic has been seen, it starts over in a new order
+		const seen = loadSeen();
+		let fresh = topic.filter((puzzle) => !seen.has(puzzle.id));
+		if (!fresh.length) {
+			for (const puzzle of topic) seen.delete(puzzle.id);
+			saveSeen(seen);
+			fresh = topic;
+		}
+		const pool = spreadGames(shuffle(fresh));
 		if (!pool.length) {
 			this.puzzles.set({ ...current, state: 'failed' });
 			return;
@@ -318,11 +357,21 @@ export class WorldComponent {
 	private async _nextPuzzle(): Promise<void> {
 		const current = this.puzzles();
 		if (!current?.pool.length) return;
-		const index = (current.index + 1) % current.pool.length;
+		const index = current.index + 1;
+		// every puzzle of this sitting has been shown: the topic's unseen ones, or all of them again
+		if (index >= current.pool.length) {
+			const card = LESSONS.find((item) => item.slug === current.slug);
+			if (card) await this._loadPuzzles(card);
+			return;
+		}
 		this.puzzles.set({ ...current, index, state: 'loading', answer: null, answerPiece: null, answerFrom: null, answerTo: null, clues: 0 });
 		this.run()?.dispose();
 		this.run.set(null);
-		const puzzle = await this._games.puzzle(current.pool[index].id);
+		const id = current.pool[index].id;
+		const seen = loadSeen();
+		seen.add(id);
+		saveSeen(seen);
+		const puzzle = await this._games.puzzle(id);
 		if (this.puzzles()?.slug !== current.slug) return;
 		if (!puzzle) {
 			this.puzzles.update((value) => value && { ...value, state: 'failed' });
@@ -367,7 +416,7 @@ export class WorldComponent {
 		const progress = this.progress();
 		const room = roomOf(progress, slug);
 		const before = rankOf(progress.solved);
-		this._saveProgress({ rooms: { ...progress.rooms, [slug]: { ...room, solved: room.solved + 1 } }, solved: progress.solved + 1 });
+		this._saveProgress({ ...progress, rooms: { ...progress.rooms, [slug]: { ...room, solved: room.solved + 1 } }, solved: progress.solved + 1 });
 		const after = rankOf(progress.solved + 1);
 		if (after.level > before.level) {
 			this.rankUp.set(after.name);

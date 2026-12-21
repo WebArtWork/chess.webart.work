@@ -607,7 +607,11 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		const seat = seatView(spot);
 		drawBoard();
 		report();
+		settled = false;
 		moveCamera(seat.position, seat.rotation, 1.3, () => {
+			// the card fills in while the visitor sits down (the first puzzle loads): it then holds still
+			if (settleTimer) clearTimeout(settleTimer);
+			settleTimer = setTimeout(() => (settled = true), 800);
 			if (kind === 'game') void keeperMoves();
 		});
 	};
@@ -615,6 +619,9 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	// ---------- framing the board between the page's panels (the header above, the card below)
 	let insets = { top: 0, bottom: 0 };
 	let framed: TableSpot | null = null;
+	/** Seated and the card has settled: the framing no longer follows the card. */
+	let settled = false;
+	let settleTimer: ReturnType<typeof setTimeout> | null = null;
 	/** The free part of the view, between the panels, never less than a third of it. */
 	const freeInsets = (height: number) => {
 		const room = Math.max(0, height * 0.66 - 1);
@@ -702,6 +709,8 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 			scene.remove(entry.group, entry.marks);
 			if (!xrActive) camera.rotation.copy(entry.standing.rotation);
 			framed = null;
+			settled = false;
+			if (settleTimer) clearTimeout(settleTimer);
 			applyView();
 			game = null;
 			options.onGame(null);
@@ -952,6 +961,9 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		setInsets(top, bottom) {
 			if (insets.top === top && insets.bottom === bottom) return;
 			insets = { top, bottom };
+			// once seated, the view holds still: a hint or a message changing the card's height must not
+			// move the camera; only a resized window frames the board again
+			if (framed && settled) return;
 			reframe?.();
 		},
 		setMove(x, y) {
@@ -979,6 +991,7 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		startPuzzles: (slug) => void startGame(slug, 'puzzle'),
 		showPosition: (position) => void showPosition(position),
 		dispose() {
+			if (settleTimer) clearTimeout(settleTimer);
 			pieces.dispose();
 			events.abort();
 			renderer.xr.getSession()?.end().catch(() => undefined);

@@ -91,6 +91,16 @@
 		</div>
 	}
 
+	@if (reward(); as amount) {
+		<div class="pointer-events-none absolute inset-x-0 top-40 z-30 flex justify-center p-4" role="status">
+			<div class="flex flex-col items-center gap-1 rounded-xl border border-[#e7c795] bg-[#271b15]/95 px-6 py-4 text-center shadow-2xl">
+				<p class="font-serif text-2xl text-[#f3d5a0]">{{ 'The temple is complete!' | t }}</p>
+				<p class="text-lg font-semibold text-[#f5e8cf]">{{ '+{count} coins' | t: { count: amount } }}</p>
+				<p class="text-xs text-[#dec9ab]">{{ 'Your coins are on the Dashboard' | t }}</p>
+			</div>
+		</div>
+	}
+
 	@if (rankUp(); as name) {
 		<div class="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center p-4" role="status">
 			<p class="rounded-xl border border-[#e7c795] bg-[#271b15]/95 px-5 py-3 font-serif text-xl text-[#f3d5a0] shadow-2xl">{{ 'New rank: {name}!' | t: { name: name | t } }}</p>
@@ -189,19 +199,22 @@
 							@default never;
 						}
 					</p>
-					@if (set.state === 'solving' && set.clues && clue(); as hint) {
-						<div class="flex max-w-80 flex-col gap-1 rounded-md border border-[#f0a030]/60 bg-[#3a2a20] px-3 py-2 text-left text-xs text-[#f5e8cf]" aria-live="polite">
-							<p>
-								<span class="font-semibold text-[#f0b860]">{{ 'Idea:' | t }}</span>
-								@for (idea of hint.ideas; track idea; let last = $last) {
-									{{ idea | t }}{{ last ? '' : ' · ' }}
-								}
-							</p>
-							@if (set.clues > 1) {
+					@if (set.state === 'loading' || set.state === 'solving') {
+						<!-- the hints' place is kept from the start, so opening one does not change the card's height -->
+						<div class="flex min-h-[3.25rem] w-full max-w-80 flex-col justify-center gap-1 rounded-md border border-[#f0a030]/60 bg-[#3a2a20] px-3 py-2 text-left text-xs text-[#f5e8cf]" [class.invisible]="!set.clues" aria-live="polite">
+							@if (set.clues && clue(); as hint) {
 								<p>
-									<span class="font-semibold text-[#f0b860]">{{ 'Piece:' | t }}</span>
-									{{ '{piece} on {square}, ringed in orange' | t: { piece: hint.piece | t, square: hint.from } }}
+									<span class="font-semibold text-[#f0b860]">{{ 'Idea:' | t }}</span>
+									@for (idea of hint.ideas; track idea; let last = $last) {
+										{{ idea | t }}{{ last ? '' : ' · ' }}
+									}
 								</p>
+								@if (set.clues > 1) {
+									<p>
+										<span class="font-semibold text-[#f0b860]">{{ 'Piece:' | t }}</span>
+										{{ '{piece} on {square}, ringed in orange' | t: { piece: hint.piece | t, square: hint.from } }}
+									</p>
+								}
 							}
 						</div>
 					}
