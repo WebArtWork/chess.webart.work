@@ -1117,7 +1117,8 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 		// a step or a turn is told at once; standing still tells nothing
 		if (options.onPose) {
 			const yaw = xrActive ? headYaw() : camera.rotation.y;
-			if (Math.hypot(here.x - told.x, here.z - told.z) > 0.03 || Math.abs(yaw - told.yaw) > 0.03) {
+			// NaN until the first pose is told: nothing compares with it
+			if (Number.isNaN(told.x) || Math.hypot(here.x - told.x, here.z - told.z) > 0.03 || Math.abs(yaw - told.yaw) > 0.03) {
 				told = { x: here.x, z: here.z, yaw };
 				options.onPose({ ...told });
 			}

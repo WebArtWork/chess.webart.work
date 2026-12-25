@@ -9,6 +9,7 @@ import { map } from 'rxjs';
 import { FirebaseService } from '../../feature/firebase/firebase.service';
 import { newServerId, WorldPeer, WorldPresence, WorldRoom } from '../../feature/world/world.presence';
 import { IconComponent } from '../../components/icon/icon.component';
+import { LessonToolbarComponent } from '../../components/lesson-toolbar/lesson-toolbar.component';
 import { I18nService, I18nVars } from '../../feature/i18n/i18n.service';
 import { TPipe } from '../../feature/i18n/t.pipe';
 import { THEORY_CATALOG, THEORY_GROUPS } from '../../feature/theory/theory.catalog';
@@ -30,6 +31,7 @@ import { AuthService } from '../../feature/auth/auth.service';
 import type { ClassItem } from '../../feature/classroom/classroom.interface';
 import { ClassesService } from '../../feature/classroom/classes.service';
 import { LessonService } from '../../feature/classroom/lesson.service';
+import { LessonToolbarService } from '../../feature/classroom/lesson-toolbar.service';
 import { TournamentFormComponent } from '../tournament-form/tournament-form.component';
 import { ClassFormComponent } from '../class-form/class-form.component';
 
@@ -109,7 +111,7 @@ export interface KeeperSpeech extends ScrollText {
 }
 
 @Component({
-	imports: [IconComponent, NgComponentOutlet, RouterLink, TPipe, TournamentFormComponent, ClassFormComponent],
+	imports: [IconComponent, LessonToolbarComponent, NgComponentOutlet, RouterLink, TPipe, TournamentFormComponent, ClassFormComponent],
 	templateUrl: './world.component.html',
 })
 export class WorldComponent {
@@ -147,6 +149,8 @@ export class WorldComponent {
 	});
 	protected readonly copied = signal(false);
 	private readonly _lessons = inject(LessonService);
+	/** The controls of the lesson open at the desk. */
+	protected readonly lessonBar = inject(LessonToolbarService);
 	private readonly _firebase = inject(FirebaseService);
 	/**
 	 * The shared World this page is in: a tournament's (`/world?t=`), or a multiplayer server

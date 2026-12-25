@@ -217,6 +217,9 @@ export class LessonComponent {
 	private _unwatchLesson: Unwatch | null = null;
 	private _unwatchLive: Unwatch[] = [];
 	private _watchedLesson = '';
+	/** Grows with every `_unwatch`: a listener that was still being set up then is stopped, not kept. */
+	private _watch = 0;
+	private _destroyed = false;
 	private _joining = false;
 	/** The first games heard: a game under way opens on its board. */
 	private _firstGames = true;
@@ -225,6 +228,7 @@ export class LessonComponent {
 		this._toolbar.active.set(true);
 		const destroyRef = inject(DestroyRef);
 		destroyRef.onDestroy(() => {
+			this._destroyed = true;
 			this._unwatch();
 			this._toolbar.active.set(false);
 			this._toolbar.canReady.set(false);
@@ -516,6 +520,7 @@ export class LessonComponent {
 		try {
 			this.openings.set(await loadOpenings());
 			const klass = await this._classes.get(this._classId);
+			if (this._destroyed) return;
 			this.klass.set(klass);
 			if (!klass) {
 				this.failed.set(true);
@@ -524,12 +529,21 @@ export class LessonComponent {
 			}
 			if (first && klass.kind === 'tournament') this.view.set('tournament');
 			this.known.set([...new Set((await this._lessons.knownOpenings()).map(resolveId))]);
+			if (this._destroyed) return;
 			this._unwatch();
-			this._unwatchLesson = await this._lessons.watchLatest(
+			const watch = this._watch;
+			const stop = await this._lessons.watchLatest(
 				this._classId,
-				(lesson) => void this._onLesson(lesson),
+				(lesson) => {
+					if (watch === this._watch) void this._onLesson(lesson);
+				},
 				(error) => this._lost(error),
 			);
+			if (watch !== this._watch) {
+				stop();
+				return;
+			}
+			this._unwatchLesson = stop;
 			this.failed.set(false);
 		} catch (error) {
 			console.error('Could not open the lesson.', error);
@@ -554,11 +568,30 @@ export class LessonComponent {
 			this.loading.set(false);
 			return;
 		}
+		const watch = this._watch;
+		// false once the page is closed, read again, or a newer lesson took over
+		const current = () => watch === this._watch && this._watchedLesson === lesson.id;
 		try {
-			this._unwatchLive = await Promise.all([
-				this._lessons.watchPlayers(this._classId, lesson.id, (players) => void this._onPlayers(players), (error) => this._lost(error)),
-				this._lessons.watchGames(this._classId, lesson.id, (games) => void this._onGames(games), (error) => this._lost(error)),
+			const stops = await Promise.all([
+				this._lessons.watchPlayers(
+					this._classId,
+					lesson.id,
+					(players) => {
+						if (current()) void this._onPlayers(players);
+					},
+					(error) => this._lost(error),
+				),
+				this._lessons.watchGames(
+					this._classId,
+					lesson.id,
+					(games) => {
+						if (current()) void this._onGames(games);
+					},
+					(error) => this._lost(error),
+				),
 			]);
+			if (current()) this._unwatchLive = stops;
+			else for (const stop of stops) stop();
 		} catch (error) {
 			this._lost(error);
 		}
@@ -600,6 +633,7 @@ export class LessonComponent {
 	}
 
 	private _unwatch() {
+		this._watch++;
 		this._unwatchLesson?.();
 		this._unwatchLesson = null;
 		for (const stop of this._unwatchLive) stop();

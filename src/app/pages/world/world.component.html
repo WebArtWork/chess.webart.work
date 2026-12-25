@@ -147,7 +147,10 @@
 			>
 				<header class="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
 					<h2 id="world-desk-title" class="text-lg font-semibold">{{ houseTitles[place] | t }}</h2>
-					<span class="flex gap-1">
+					<span class="flex flex-wrap items-center justify-end gap-1">
+						@if (deskPage() && lessonBar.active()) {
+							<app-lesson-toolbar />
+						}
 						@if (deskPage() || deskView() !== 'list') {
 							<button type="button" class="ds-btn ds-btn-ghost ds-btn-sm" (click)="deskBack()">{{ 'Back to the list' | t }}</button>
 						}
