@@ -1,19 +1,22 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, computed, inject, input } from '@angular/core';
+import { Title } from '@angular/platform-browser';
+import { Router } from '@angular/router';
 import { CATEGORY_LABELS, instruction, LEVEL_LABELS, LEVEL_RANGES, MODE_LABELS, themeLabel } from '../../feature/game/game.const';
 import { PuzzleRun, RunMessage } from '../../feature/game/puzzle.run';
 import { TPipe } from '../../feature/i18n/t.pipe';
 import { Award } from '../../feature/progress/progress.service';
+import { AskLinkComponent } from '../ask-link/ask-link.component';
 import { GamePanelComponent } from '../game-panel/game-panel.component';
 import { LinePanelComponent } from '../line-panel/line-panel.component';
 
 /**
  * A puzzle's task and progress, whatever its exercise. Themes stay hidden until it is finished,
  * since they would give the answer away. Content marked `actions` shows once it is finished, and
- * so does `award`, what the attempt earned.
+ * so do `award`, what the attempt earned, and a link to report the puzzle.
  */
 @Component({
 	selector: 'app-puzzle-panel',
-	imports: [GamePanelComponent, LinePanelComponent, TPipe],
+	imports: [AskLinkComponent, GamePanelComponent, LinePanelComponent, TPipe],
 	template: `
 		@let current = run();
 		<div class="flex flex-col gap-[3px]">
@@ -59,12 +62,24 @@ import { LinePanelComponent } from '../line-panel/line-panel.component';
 					<ng-container ngProjectAs="[actions]"><ng-content select="[actions]" /></ng-container>
 				</app-game-panel>
 			}
+			@if (current.done()) {
+				<app-ask-link [path]="path()" [title]="title()" [question]="puzzleId()" />
+			}
 		</div>
 	`,
 })
 export class PuzzlePanelComponent {
 	readonly run = input.required<PuzzleRun>();
 	readonly award = input<Award | null>(null);
+	/** The id of the puzzle, for a report about it. */
+	readonly puzzleId = input.required<string>();
+
+	private readonly _router = inject(Router);
+	private readonly _title = inject(Title);
+
+	// read when the puzzle ends, when the page's address and title are settled
+	protected readonly path = computed(() => (this.run().done() ? this._router.url.split(/[?#]/)[0] : ''));
+	protected readonly title = computed(() => (this.run().done() ? this._title.getTitle() : ''));
 
 	protected readonly task = computed<RunMessage>(() => {
 		const puzzle = this.run().puzzle;

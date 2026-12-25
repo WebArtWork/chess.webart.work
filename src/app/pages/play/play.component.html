@@ -53,7 +53,7 @@
 						<p class="text-sm text-mute">{{ 'A new daily puzzle tomorrow.' | t }}</p>
 					</section>
 				} @else if (run(); as attempt) {
-					<app-puzzle-panel [run]="attempt" [award]="award()">
+					<app-puzzle-panel [run]="attempt" [award]="award()" [puzzleId]="current.id">
 						<div class="flex flex-wrap gap-2" actions>
 							<a class="ds-btn ds-btn-outline" [routerLink]="['/library/games', game.id]" [queryParams]="{ ply: current.puzzle.ply }">{{ 'See the game' | t }}</a>
 							<a class="ds-btn ds-btn-primary" routerLink="/practice/good-moves" [queryParams]="nextParams()">{{ 'Next puzzle' | t }}</a>

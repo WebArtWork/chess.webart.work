@@ -1,15 +1,18 @@
-import { afterRenderEffect, Component, ElementRef, input, output, viewChild } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { afterRenderEffect, Component, ElementRef, inject, input, output, viewChild } from '@angular/core';
+import { Title } from '@angular/platform-browser';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TPipe } from '../../feature/i18n/t.pipe';
 import { PracticeOutcome } from '../../feature/practice/practice.flow';
+import { AskLinkComponent } from '../ask-link/ask-link.component';
 
 /**
  * The end of an attempt: right or wrong, what it earned, the explanation the page projects, and
- * Next (which takes focus, so Enter moves on), Retry after a miss, and See the game.
+ * Next (which takes focus, so Enter moves on), Retry after a miss, See the game, and
+ * a link to report the position.
  */
 @Component({
 	selector: 'app-practice-result',
-	imports: [RouterLink, TPipe],
+	imports: [AskLinkComponent, RouterLink, TPipe],
 	template: `
 		@let result = outcome();
 		<section class="ds-card gap-3 p-4" aria-live="polite">
@@ -39,6 +42,7 @@ import { PracticeOutcome } from '../../feature/practice/practice.flow';
 					<a class="ds-btn ds-btn-ghost" [routerLink]="['/library/games', game()]" [queryParams]="{ ply: ply() }">{{ 'See the game' | t }}</a>
 				}
 			</div>
+			<app-ask-link [path]="path" [title]="title" [question]="item" />
 		</section>
 	`,
 })
@@ -49,6 +53,11 @@ export class PracticeResultComponent {
 	readonly reviewing = input(false);
 	readonly next = output();
 	readonly retry = output();
+
+	// a result shows only after its position, so its page and `?id=` are already in the address
+	protected readonly path = inject(Router).url.split(/[?#]/)[0];
+	protected readonly title = inject(Title).getTitle();
+	protected readonly item = inject(ActivatedRoute).snapshot.queryParamMap.get('id') ?? '';
 
 	private readonly _next = viewChild<ElementRef<HTMLElement>>('nextButton');
 

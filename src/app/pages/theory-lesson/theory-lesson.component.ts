@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { afterNextRender, Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { AskLinkComponent } from '../../components/ask-link/ask-link.component';
 import { HubListComponent } from '../../components/hub-list/hub-list.component';
 import { IconComponent } from '../../components/icon/icon.component';
 import { TheoryPrintComponent } from '../../components/theory-print/theory-print.component';
@@ -16,7 +17,7 @@ import { TheoryProgressService } from '../../feature/theory/theory-progress.serv
  * Its translations live in /i18n/theory/<slug>/.
  */
 @Component({
-	imports: [HubListComponent, IconComponent, NgTemplateOutlet, RouterLink, TheoryPrintComponent, TPipe],
+	imports: [AskLinkComponent, HubListComponent, IconComponent, NgTemplateOutlet, RouterLink, TheoryPrintComponent, TPipe],
 	templateUrl: './theory-lesson.component.html',
 })
 export class TheoryLessonComponent {
