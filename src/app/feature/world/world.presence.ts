@@ -93,10 +93,14 @@ export class WorldPresence {
 			return;
 		}
 		this._db = db;
-		const { collection, onSnapshot } = await import('firebase/firestore');
+		const { collection, onSnapshot, query, Timestamp, where } = await import('firebase/firestore');
 		if (this._disposed) return;
 		this._unsubscribe = onSnapshot(
-			collection(db, this._place(), this._room.id, 'presence'),
+			// only the recent ones: a page that was killed leaves its document behind
+			query(
+				collection(db, this._place(), this._room.id, 'presence'),
+				where('updatedAt', '>', Timestamp.fromMillis(Date.now() - GONE_AFTER)),
+			),
 			(snapshot) => {
 				if (!this._remote) {
 					this._remote = true;
