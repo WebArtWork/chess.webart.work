@@ -365,9 +365,13 @@ export async function createWorld(host: HTMLElement, options: WorldOptions): Pro
 	const interact = () => {
 		if (mode === 'paused' || mode === 'game') return;
 		if (house && !near) {
+			const opened = house;
+			const session = renderer.xr.getSession();
 			setMode('paused');
 			if (document.pointerLockElement === canvas) document.exitPointerLock();
-			options.onOpenHouse(house);
+			// the desk is a page: a headset cannot show it, so VR ends first
+			if (session) void session.end().catch(() => undefined).then(() => options.onOpenHouse(opened));
+			else options.onOpenHouse(opened);
 			return;
 		}
 		if (!near) return;
