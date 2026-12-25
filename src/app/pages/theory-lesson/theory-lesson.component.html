@@ -204,7 +204,10 @@
 				{{ 'Original Chess Training material. The sources are listed for further reading; it does not copy them and is not affiliated with their authors.' | t }}
 			</p>
 		}
-		<a class="self-start text-sm" routerLink="/theory">{{ 'All lessons' | t }}</a>
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<a class="text-sm" routerLink="/theory">{{ 'All lessons' | t }}</a>
+			<app-ask-link [path]="'/theory/' + card.slug" [title]="card.title | t" />
+		</div>
 	</footer>
 </article>
 

@@ -1,6 +1,7 @@
 <form
 	#form
-	class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pb-8 pt-4 sm:px-6"
+	class="mx-auto flex w-full max-w-3xl flex-col gap-5"
+	[class]="embedded() ? 'p-5' : 'px-4 pb-8 pt-4 sm:px-6'"
 	novalidate
 	(submit)="submit($event)"
 >
@@ -181,7 +182,10 @@
 		<p class="text-sm text-danger" role="alert">{{ 'Could not save the class. Try again.' | t }}</p>
 	}
 
-	<div class="flex sm:justify-end">
+	<div class="flex gap-2 sm:justify-end">
+		@if (embedded()) {
+			<button class="ds-btn ds-btn-ghost h-11" type="button" (click)="cancelled.emit()">{{ 'Cancel' | t }}</button>
+		}
 		<button class="ds-btn ds-btn-primary h-11 px-5 max-sm:w-full" type="submit" [disabled]="saving() || loading() || loadFailed()">
 			{{ (saving() ? 'Saving…' : editing ? 'Save changes' : 'Create class') | t }}
 		</button>

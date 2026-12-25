@@ -2,6 +2,7 @@ import { afterNextRender, Component, computed, inject, signal } from '@angular/c
 import { RouterLink } from '@angular/router';
 import { IconComponent } from '../../components/icon/icon.component';
 import { AuthService } from '../../feature/auth/auth.service';
+import { CoinsService } from '../../feature/coins/coins.service';
 import { DailyRecord } from '../../feature/chess/chess.interface';
 import { DailyService, DayState, RecentDay, todayString } from '../../feature/chess/daily.service';
 import { I18nService } from '../../feature/i18n/i18n.service';
@@ -23,6 +24,8 @@ interface Progress {
 })
 export class DashboardComponent {
 	private readonly _auth = inject(AuthService);
+	/** Coins from big achievements, such as completing the World. */
+	protected readonly coins = inject(CoinsService).balance;
 	private readonly _daily = inject(DailyService);
 	private readonly _i18n = inject(I18nService);
 

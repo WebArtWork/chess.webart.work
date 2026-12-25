@@ -1,4 +1,4 @@
-import { afterNextRender, Component, inject, signal } from '@angular/core';
+import { afterNextRender, Component, inject, input, output, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { DEFAULT_TIME_CONTROL, TIME_CONTROLS } from '../../feature/classroom/classroom.const';
 import { ClassesService } from '../../feature/classroom/classes.service';
@@ -7,10 +7,16 @@ import { TPipe } from '../../feature/i18n/t.pipe';
 
 /** A tournament without a class: a name, a clock, friends to invite and an invite link. */
 @Component({
+	selector: 'app-tournament-form',
 	imports: [RouterLink, TPipe],
 	templateUrl: './tournament-form.component.html',
 })
 export class TournamentFormComponent {
+	/** Shown inside another page (the World's tournament hall): it stays there and says what was made. */
+	readonly embedded = input(false);
+	/** The new tournament's id, when embedded. */
+	readonly created = output<string>();
+	readonly cancelled = output<void>();
 	private readonly _classes = inject(ClassesService);
 	private readonly _friends = inject(FriendsService);
 	private readonly _router = inject(Router);
@@ -63,7 +69,8 @@ export class TournamentFormComponent {
 				memberUids: this.picked(),
 				joinByLink: this.joinByLink(),
 			});
-			await this._router.navigate(['/lesson', id]);
+			if (this.embedded()) this.created.emit(id);
+			else await this._router.navigate(['/lesson', id]);
 		} catch (error) {
 			console.error('Could not create the tournament.', error);
 			this.failed.set(true);

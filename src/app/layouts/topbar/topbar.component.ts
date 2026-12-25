@@ -7,9 +7,9 @@ import { filter, map, startWith } from 'rxjs';
 import { EngineSettingsModalComponent } from '../../components/analysis-settings/engine-settings-modal.component';
 import { EmailQrModalComponent } from '../../components/email-qr/email-qr-modal.component';
 import { IconComponent } from '../../components/icon/icon.component';
-import { IconName } from '../../components/icon/icon.data';
+import { LessonToolbarComponent } from '../../components/lesson-toolbar/lesson-toolbar.component';
 import { PositionEditorModalComponent } from '../../components/position-editor/position-editor-modal.component';
-import { LessonToolbarService, LessonView } from '../../feature/classroom/lesson-toolbar.service';
+import { LessonToolbarService } from '../../feature/classroom/lesson-toolbar.service';
 import { GamesToolbarService } from '../../feature/chess/games-toolbar.service';
 import { PlayModeService } from '../../feature/chess/play-mode.service';
 import { PositionInputService } from '../../feature/chess/position-input.service';
@@ -24,7 +24,7 @@ import { NAV_LINKS } from '../nav.const';
 
 @Component({
 	selector: 'app-topbar',
-	imports: [IconComponent, NgOptimizedImage, RouterLink, TPipe],
+	imports: [IconComponent, LessonToolbarComponent, NgOptimizedImage, RouterLink, TPipe],
 	templateUrl: './topbar.component.html',
 	// no box of its own, so the sticky header sticks to the page, not to this element
 	host: { class: 'contents' },
@@ -39,11 +39,6 @@ export class TopbarComponent {
 	protected readonly games = inject(GamesToolbarService);
 	protected readonly theory = inject(TheoryToolbarService);
 	protected readonly lesson = inject(LessonToolbarService);
-	protected readonly lessonViews: { id: LessonView; label: string; icon: IconName }[] = [
-		{ id: 'theory', label: 'Theory', icon: 'study' },
-		{ id: 'game', label: 'Game', icon: 'play' },
-		{ id: 'tournament', label: 'Tournament', icon: 'trophy' },
-	];
 
 	protected readonly links = NAV_LINKS;
 	protected readonly user = this._auth.user;

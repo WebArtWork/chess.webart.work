@@ -1,7 +1,15 @@
-import { DOCUMENT } from '@angular/common';
-import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, NgZone, signal, untracked, viewChild } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { DOCUMENT, NgComponentOutlet } from '@angular/common';
+import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, NgZone, signal, Type, untracked, viewChild } from '@angular/core';
+import { ActivatedRoute, convertToParamMap, Router, RouterLink } from '@angular/router';
+import { LessonComponent } from '../lesson/lesson.component';
+import { ClassDetailComponent } from '../class-detail/class-detail.component';
+import { TournamentJoinComponent } from '../tournament-join/tournament-join.component';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { map } from 'rxjs';
+import { FirebaseService } from '../../feature/firebase/firebase.service';
+import { newServerId, WorldPeer, WorldPresence, WorldRoom } from '../../feature/world/world.presence';
 import { IconComponent } from '../../components/icon/icon.component';
+import { LessonToolbarComponent } from '../../components/lesson-toolbar/lesson-toolbar.component';
 import { I18nService, I18nVars } from '../../feature/i18n/i18n.service';
 import { TPipe } from '../../feature/i18n/t.pipe';
 import { THEORY_CATALOG, THEORY_GROUPS } from '../../feature/theory/theory.catalog';
@@ -9,14 +17,23 @@ import { TheoryProgressService } from '../../feature/theory/theory-progress.serv
 import type { TheoryLessonBody, TheorySection } from '../../feature/theory/theory.interface';
 import { Chess, Square } from 'chess.js';
 import { EngineService } from '../../feature/chess/engine.service';
-import type { ScrollBlock, ScrollText, TableGameState, WalkMode, WorldScene } from '../../feature/world/world.scene';
+import type { ScrollBlock, ScrollText, TableGameState, WalkMode, WorldHouse, WorldScene } from '../../feature/world/world.scene';
 import { bookMove, KEEPER_STYLE, MASTER_STYLES, pickMove } from '../../feature/world/world.styles';
 import { topicPuzzles } from '../../feature/world/world.puzzles';
-import { loadProgress, rankOf, ROOM_PUZZLES, roomOf, roomShare, saveProgress, templeShare, WorldProgress } from '../../feature/world/world.progress';
+import { CoinsService } from '../../feature/coins/coins.service';
+import { loadProgress, loadSeen, RANK_REWARD, rankOf, saveSeen, TEMPLE_REWARD, ROOM_PUZZLES, roomOf, roomShare, saveProgress, templeShare, WorldProgress } from '../../feature/world/world.progress';
 import { GameService } from '../../feature/game/game.service';
 import { CATEGORY_LABELS, THEME_LABELS } from '../../feature/game/game.const';
 import { PuzzleRun } from '../../feature/game/puzzle.run';
 import type { CatalogPuzzle } from '../../feature/game/game.interface';
+import { companyProfile } from '../../feature/company/company.data';
+import { AuthService } from '../../feature/auth/auth.service';
+import type { ClassItem } from '../../feature/classroom/classroom.interface';
+import { ClassesService } from '../../feature/classroom/classes.service';
+import { LessonService } from '../../feature/classroom/lesson.service';
+import { LessonToolbarService } from '../../feature/classroom/lesson-toolbar.service';
+import { TournamentFormComponent } from '../tournament-form/tournament-form.component';
+import { ClassFormComponent } from '../class-form/class-form.component';
 
 const ACCENTS = { fundamentals: 0x8f4934, masters: 0x3f6158, ukrainian: 0x3d536f, openings: 0x8b652f };
 /** How long a page of theory stays on the wall: the choices in the World's settings, in seconds. */
@@ -66,6 +83,18 @@ export interface TablePuzzles {
 	clues: number;
 }
 
+/** Reorders puzzles so two from the same game do not come one after the other: their positions look alike. */
+function spreadGames(puzzles: CatalogPuzzle[]): CatalogPuzzle[] {
+	const left = [...puzzles];
+	const result: CatalogPuzzle[] = [];
+	while (left.length) {
+		const previous = result.at(-1)?.game;
+		const index = Math.max(0, left.findIndex((puzzle) => puzzle.game !== previous));
+		result.push(...left.splice(index, 1));
+	}
+	return result;
+}
+
 /** A shuffled copy, so each visit to a table starts on other puzzles. */
 function shuffle<T>(items: T[]): T[] {
 	const result = [...items];
@@ -82,7 +111,7 @@ export interface KeeperSpeech extends ScrollText {
 }
 
 @Component({
-	imports: [IconComponent, RouterLink, TPipe],
+	imports: [IconComponent, LessonToolbarComponent, NgComponentOutlet, RouterLink, TPipe, TournamentFormComponent, ClassFormComponent],
 	templateUrl: './world.component.html',
 })
 export class WorldComponent {
@@ -97,6 +126,112 @@ export class WorldComponent {
 	protected readonly room = signal<(typeof LESSONS)[number] | null>(null);
 	/** The keeper the visitor stands next to. */
 	protected readonly near = signal<string | null>(null);
+	/** The house on the square the visitor is in: the tournament hall or the class house. */
+	protected readonly house = signal<WorldHouse | null>(null);
+	/** What a wall board in the class house says: whose move, how the game ended, or why it cannot start. */
+	protected readonly boardNote = signal<string | null>(null);
+	protected readonly houseTitles: Record<WorldHouse, string> = { tournaments: 'Tournament hall', classes: 'Class house' };
+	private readonly _router = inject(Router);
+	private readonly _auth = inject(AuthService);
+	private readonly _classes = inject(ClassesService);
+	/** The desk in a house, open over the view: the visitor's tournaments or classes, and a form for a new one. */
+	protected readonly desk = signal<WorldHouse | null>(null);
+	protected readonly deskView = signal<'list' | 'form' | 'done'>('list');
+	/** Null while loading; signed out shows a way to sign in. */
+	protected readonly deskItems = signal<ClassItem[] | null>(null);
+	protected readonly deskFailed = signal(false);
+	protected readonly signedIn = computed(() => !!this._auth.user());
+	/** What the desk just made, by id. */
+	protected readonly deskMade = signal<string | null>(null);
+	protected readonly deskList = computed(() => {
+		const kind = this.desk() === 'tournaments' ? 'tournament' : 'class';
+		return (this.deskItems() ?? []).filter((item) => item.kind === kind);
+	});
+	protected readonly copied = signal(false);
+	private readonly _lessons = inject(LessonService);
+	/** The controls of the lesson open at the desk. */
+	protected readonly lessonBar = inject(LessonToolbarService);
+	private readonly _firebase = inject(FirebaseService);
+	/**
+	 * The shared World this page is in: a tournament's (`/world?t=`), or a multiplayer server
+	 * (`/world?s=`) whose link a player sends a friend. None: the visitor is alone.
+	 */
+	protected readonly shared = toSignal(
+		inject(ActivatedRoute).queryParamMap.pipe(
+			map((params): WorldRoom | null => {
+				const tournament = params.get('t');
+				const server = params.get('s');
+				if (tournament) return { kind: 'tournament', id: tournament };
+				if (server && /^[\w-]{6,40}$/.test(server)) return { kind: 'server', id: server };
+				return null;
+			}),
+		),
+		{ initialValue: null },
+	);
+	/**
+	 * Asked on entering the World with no shared World in its link: play alone, or open a server and
+	 * send its link to a friend. Answered once per visit to the page.
+	 */
+	protected readonly chooseMode = signal(true);
+	protected readonly serverLink = computed(() => {
+		const room = this.shared();
+		return room?.kind === 'server' ? `${this.origin}/world?s=${room.id}` : '';
+	});
+	protected readonly copiedServer = signal(false);
+
+	/** Alone in the World. */
+	protected playAlone(): void {
+		this.chooseMode.set(false);
+		if (this.shared()) void this._router.navigate(['/world'], { replaceUrl: true });
+	}
+
+	/**
+	 * Opens a new server: every time a new random id, so no two servers ever share a link and the friend
+	 * lands on this one. The link now carries it, and the panel offers it to copy.
+	 */
+	protected playTogether(): void {
+		this.chooseMode.set(false);
+		this.copiedServer.set(false);
+		void this._router.navigate(['/world'], { queryParams: { s: newServerId() }, replaceUrl: true });
+	}
+
+	/**
+	 * Copies the server's link. The clipboard API needs a secure page and focus; where it refuses, the
+	 * field's own text is selected and copied the old way, and stays selected for copying by hand.
+	 */
+	protected async copyServer(field: HTMLInputElement): Promise<void> {
+		let copied = false;
+		try {
+			await navigator.clipboard.writeText(this.serverLink());
+			copied = true;
+		} catch {
+			field.focus();
+			field.select();
+			copied = this._document.execCommand?.('copy') ?? false;
+		}
+		this.copiedServer.set(copied);
+		if (copied) setTimeout(() => this.copiedServer.set(false), 1500);
+	}
+	/** The other players in the shared World. */
+	protected readonly peers = signal<WorldPeer[]>([]);
+	/** Whether people elsewhere are seen through Firestore; false: only this browser's tabs. */
+	protected readonly remote = signal<boolean | null>(null);
+	/** The shared World this page is in, if any: the scene's steps go to it as they happen. */
+	private _presence: WorldPresence | null = null;
+	/** The visitor's own newest tournament without a class, and how far it got; null when there is none. */
+	protected readonly myTournament = signal<{ item: ClassItem; status: 'waiting' | 'live' | 'finished' } | null>(null);
+	/** One tournament at a time: a new one only once the last has finished (or was deleted). */
+	protected readonly tournamentOpen = computed(() => {
+		const mine = this.myTournament();
+		return !!mine && mine.status !== 'finished';
+	});
+	protected readonly confirmDelete = signal(false);
+	protected readonly deleting = signal(false);
+	/**
+	 * The site's own address for the links sent to others (a friend, a tournament's players): never this
+	 * page's address, which on a developer's machine is localhost and leads a friend nowhere.
+	 */
+	protected readonly origin = companyProfile.siteUrl;
 	/** What the keeper being talked to says (it is written on the wall); null while nobody talks or it loads. */
 	protected readonly speech = signal<KeeperSpeech | null>(null);
 	protected readonly pageChoices = PAGE_CHOICES;
@@ -136,8 +271,12 @@ export class WorldComponent {
 	});
 	/** Sitting at a table, for a game or puzzles: the board takes the view. */
 	protected readonly seated = computed(() => !!this.game() || !!this.puzzles());
+	/** Coins just given, and what for, shown for a moment. */
+	protected readonly reward = signal<{ title: string; amount: number } | null>(null);
+	private _rewardTimer: ReturnType<typeof setTimeout> | null = null;
 	/** A new rank just reached, shown for a moment. */
 	protected readonly rankUp = signal<string | null>(null);
+	protected readonly rankReward = RANK_REWARD;
 	private _rankUpTimer: ReturnType<typeof setTimeout> | null = null;
 	/** The settings window, opened by the gear. */
 	protected readonly settingsOpen = signal(false);
@@ -185,6 +324,88 @@ export class WorldComponent {
 			for (const element of [host, header, card]) observer.observe(element);
 			measure();
 			onCleanup(() => observer.disconnect());
+		});
+		// the whole temple done: 100 coins, once, shown on the Dashboard
+		const coins = inject(CoinsService);
+		effect(() => {
+			const progress = this.progress();
+			if (progress.rewarded || templeShare(progress, LESSONS.map((card) => card.slug)) < 1) return;
+			untracked(() => {
+				coins.add(TEMPLE_REWARD);
+				this._saveProgress({ ...progress, rewarded: true });
+				this._showReward('The temple is complete!', TEMPLE_REWARD);
+			});
+		});
+		// every new rank level: 50 coins, once per level. Levels reached before this reward existed are
+		// paid on the next visit
+		effect(() => {
+			const progress = this.progress();
+			const level = rankOf(progress.solved).level;
+			const paid = progress.rankPaid ?? 1;
+			if (level <= paid) return;
+			untracked(() => {
+				const amount = (level - paid) * RANK_REWARD;
+				coins.add(amount);
+				this._saveProgress({ ...progress, rankPaid: level });
+				// a rank just reached says so in its own message, with the coins
+				if (!this.rankUp()) this._showReward('Coins for your ranks in the temple', amount);
+			});
+		});
+		// a link to a server or a tournament's World is the answer already
+		effect(() => {
+			if (this.shared()) untracked(() => this.chooseMode.set(false));
+		});
+		// a shared World: this page tells the others where its player stands, and draws them
+		effect((onCleanup) => {
+			const room = this.shared();
+			if (!room || !this._sceneReady()) return;
+			let presence: WorldPresence | null = null;
+			let closed = false;
+			const leave = () => presence?.dispose();
+			untracked(() => {
+				void (async () => {
+					const user = await this._auth.whenReady();
+					if (closed) return;
+					const me = user
+						? { uid: user.uid, name: user.displayName || user.email?.split('@')[0] || this._i18n.t('Player') }
+						: { uid: 'guest', name: this._i18n.t('Guest') };
+					presence = new WorldPresence(
+						room,
+						me,
+						(peers) => zone.run(() => this.peers.set(peers)),
+						(working) => zone.run(() => this.remote.set(working)),
+					);
+					void presence.connect(user ? await this._firebase.firestore() : null);
+					this._presence = presence;
+					// where the player stands now, before their first step
+					const pose = this._scene?.pose();
+					if (pose) presence.send(pose);
+					window.addEventListener('pagehide', leave);
+				})();
+			});
+			onCleanup(() => {
+				closed = true;
+				window.removeEventListener('pagehide', leave);
+				leave();
+				this._presence = null;
+				this.peers.set([]);
+				this.remote.set(null);
+			});
+		});
+		effect(() => {
+			const peers = this.peers();
+			if (this._sceneReady()) untracked(() => this._scene?.setPeers(peers));
+		});
+		// in the tournament hall, the notice board shows the visitor's tournament: looked up on the way in
+		effect(() => {
+			if (this.house() !== 'tournaments' || !this._sceneReady()) return;
+			untracked(() => void this._loadHallTournament());
+		});
+		effect(() => {
+			const mine = this.myTournament();
+			const signedIn = this.signedIn();
+			if (!this._sceneReady()) return;
+			untracked(() => this._scene?.setNotice(this._notice(mine, signedIn)));
 		});
 		// the candles over the doors follow the progress: lit for a lesson read, blue for its puzzles done
 		effect(() => {
@@ -234,6 +455,7 @@ export class WorldComponent {
 			this._scene?.dispose();
 			this.run()?.dispose();
 			if (this._rankUpTimer) clearTimeout(this._rankUpTimer);
+			if (this._rewardTimer) clearTimeout(this._rewardTimer);
 		});
 
 		afterNextRender(() => zone.runOutsideAngular(async () => {
@@ -256,6 +478,21 @@ export class WorldComponent {
 					onMode: (mode) => zone.run(() => this.mode.set(mode)),
 					onRoom: (slug) => zone.run(() => this.room.set(LESSONS.find((card) => card.slug === slug) ?? null)),
 					onNear: (slug) => zone.run(() => this.near.set(slug)),
+					// outside Angular: a step changes nothing on the page itself
+					onPose: (pose) => this._presence?.send(pose),
+					houses: { tournaments: i18n.t('Tournament hall'), classes: i18n.t('Class house') },
+					boardLabels: {
+						start: i18n.t('Start position'),
+						clear: i18n.t('Clear board'),
+						playWhite: i18n.t('Play as White'),
+						playBlack: i18n.t('Play as Black'),
+						stop: i18n.t('Stop the game'),
+					},
+					// the computer at a wall board: a solid move, not a master's style
+					boardMove: async (fen) => (await engine.getTopMoves(fen, 1, 'go depth 10'))[0]?.move ?? null,
+					onBoardNote: (note) => zone.run(() => this.boardNote.set(note)),
+					onHouse: (house) => zone.run(() => this.house.set(house)),
+					onOpenHouse: (house) => zone.run(() => void this.openDesk(house)),
 					onTalk: (slug) => zone.run(() => void this._talk(slug, i18n)),
 					onRead: (slug) => zone.run(() => this._markRead(slug)),
 					onTable: (slug) => zone.run(() => this.table.set(slug)),
@@ -306,7 +543,16 @@ export class WorldComponent {
 		const catalog = await this._games.catalog();
 		const current = this.puzzles();
 		if (current?.slug !== card.slug) return;
-		const pool = shuffle(topicPuzzles(card, catalog?.puzzles ?? []));
+		const topic = topicPuzzles(card, catalog?.puzzles ?? []);
+		// the puzzles not seen yet; once the whole topic has been seen, it starts over in a new order
+		const seen = loadSeen();
+		let fresh = topic.filter((puzzle) => !seen.has(puzzle.id));
+		if (!fresh.length) {
+			for (const puzzle of topic) seen.delete(puzzle.id);
+			saveSeen(seen);
+			fresh = topic;
+		}
+		const pool = spreadGames(shuffle(fresh));
 		if (!pool.length) {
 			this.puzzles.set({ ...current, state: 'failed' });
 			return;
@@ -318,11 +564,21 @@ export class WorldComponent {
 	private async _nextPuzzle(): Promise<void> {
 		const current = this.puzzles();
 		if (!current?.pool.length) return;
-		const index = (current.index + 1) % current.pool.length;
+		const index = current.index + 1;
+		// every puzzle of this sitting has been shown: the topic's unseen ones, or all of them again
+		if (index >= current.pool.length) {
+			const card = LESSONS.find((item) => item.slug === current.slug);
+			if (card) await this._loadPuzzles(card);
+			return;
+		}
 		this.puzzles.set({ ...current, index, state: 'loading', answer: null, answerPiece: null, answerFrom: null, answerTo: null, clues: 0 });
 		this.run()?.dispose();
 		this.run.set(null);
-		const puzzle = await this._games.puzzle(current.pool[index].id);
+		const id = current.pool[index].id;
+		const seen = loadSeen();
+		seen.add(id);
+		saveSeen(seen);
+		const puzzle = await this._games.puzzle(id);
 		if (this.puzzles()?.slug !== current.slug) return;
 		if (!puzzle) {
 			this.puzzles.update((value) => value && { ...value, state: 'failed' });
@@ -362,12 +618,18 @@ export class WorldComponent {
 		this._saveProgress({ ...progress, rooms: { ...progress.rooms, [slug]: { ...room, read: true } } });
 	}
 
+	private _showReward(title: string, amount: number): void {
+		this.reward.set({ title, amount });
+		if (this._rewardTimer) clearTimeout(this._rewardTimer);
+		this._rewardTimer = setTimeout(() => this.reward.set(null), 6000);
+	}
+
 	/** A puzzle solved at a room's table: it counts for the room and for the rank. */
 	private _countSolved(slug: string): void {
 		const progress = this.progress();
 		const room = roomOf(progress, slug);
 		const before = rankOf(progress.solved);
-		this._saveProgress({ rooms: { ...progress.rooms, [slug]: { ...room, solved: room.solved + 1 } }, solved: progress.solved + 1 });
+		this._saveProgress({ ...progress, rooms: { ...progress.rooms, [slug]: { ...room, solved: room.solved + 1 } }, solved: progress.solved + 1 });
 		const after = rankOf(progress.solved + 1);
 		if (after.level > before.level) {
 			this.rankUp.set(after.name);
@@ -484,6 +746,222 @@ export class WorldComponent {
 	}
 
 	/** The talk key for a thumb. */
+	/** E in a house: its desk opens over the view, without leaving the World. */
+	protected async openDesk(house: WorldHouse): Promise<void> {
+		this.desk.set(house);
+		this.deskView.set('list');
+		this.deskMade.set(null);
+		this.deskFailed.set(false);
+		this.deskItems.set(null);
+		const user = await this._auth.whenReady();
+		if (this.desk() !== house) return;
+		if (!user) {
+			this.deskItems.set([]);
+			return;
+		}
+		try {
+			const items = await this._classes.list();
+			this.deskItems.set(items);
+			await this._findTournament(items);
+		} catch (error) {
+			console.error('Could not load classes and tournaments.', error);
+			this.deskFailed.set(true);
+			this.deskItems.set([]);
+		}
+	}
+
+	/** The newest tournament the visitor made, and whether it waits, is under way or has finished. */
+	private async _findTournament(items: ClassItem[]): Promise<void> {
+		const uid = this._auth.user()?.uid;
+		const mine = items
+			.filter((item) => item.kind === 'tournament' && item.ownerUid === uid)
+			.sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0))[0];
+		if (!mine) {
+			this.myTournament.set(null);
+			return;
+		}
+		const lesson = await this._lessons.latest(mine.id).catch(() => null);
+		this.myTournament.set({ item: mine, status: !lesson ? 'waiting' : lesson.status === 'open' ? 'live' : 'finished' });
+	}
+
+	/** Deletes the open tournament from the desk, so a new one can be made; asks once to be sure. */
+	protected async deleteTournament(): Promise<void> {
+		const mine = this.myTournament();
+		if (!mine || this.deleting()) return;
+		if (!this.confirmDelete()) {
+			this.confirmDelete.set(true);
+			return;
+		}
+		this.confirmDelete.set(false);
+		this.deleting.set(true);
+		try {
+			await this._classes.remove(mine.item.id);
+			this.deskItems.update((list) => list?.filter((item) => item.id !== mine.item.id) ?? list);
+			this.myTournament.set(null);
+		} catch (error) {
+			console.error('Could not delete the tournament.', error);
+			this.deskFailed.set(true);
+		} finally {
+			this.deleting.set(false);
+		}
+	}
+
+	private async _loadHallTournament(): Promise<void> {
+		const user = await this._auth.whenReady();
+		if (!user) return;
+		try {
+			await this._findTournament(await this._classes.list());
+		} catch (error) {
+			console.error('Could not load the tournament for the hall.', error);
+		}
+	}
+
+	/** The notice board's lines, in the visitor's language. */
+	private _notice(mine: { item: ClassItem; status: 'waiting' | 'live' | 'finished' } | null, signedIn: boolean) {
+		const t = (key: string, vars?: I18nVars) => this._i18n.t(key, vars);
+		if (!signedIn) return { heading: '', title: t('Tournaments'), lines: [t('Sign in to make a tournament at the desk.')], live: false };
+		if (!mine) return { heading: '', title: t('No tournament yet'), lines: [t('Press E to make one at the desk.')], live: false };
+		const status = mine.status === 'live' ? 'Under way now' : mine.status === 'finished' ? 'Finished' : 'Not started yet';
+		return {
+			heading: t('Your tournament'),
+			title: mine.item.title,
+			lines: [
+				t(status),
+				t('Time control: {control}', { control: mine.item.timeControl }),
+				t(mine.item.joinByLink ? 'Players join by the invite link' : 'Only invited friends play'),
+				...(mine.status === 'finished'
+					? [t('You can make a new tournament at the desk.')]
+					: [
+							t('Invite: {link}', { link: `${this.origin.replace(/^https?:\/\//, '')}/tournament/${mine.item.id}` }),
+							t('World: {link}', { link: `${this.origin.replace(/^https?:\/\//, '')}/world?t=${mine.item.id}` }),
+						]),
+			],
+			live: mine.status === 'live',
+		};
+	}
+
+	protected closeDesk(): void {
+		this.desk.set(null);
+		this.deskPage.set(null);
+	}
+
+	/** From a page at the desk back to the house's list. */
+	protected deskBack(): void {
+		this.deskPage.set(null);
+		this.deskView.set('list');
+		const place = this.desk();
+		if (place) void this.openDesk(place);
+	}
+
+	/** The form made a tournament or a class: the desk says so, with its link, and lists it. */
+	protected async made(id: string): Promise<void> {
+		this.deskMade.set(id);
+		this.deskView.set('done');
+		this.copied.set(false);
+		try {
+			const items = await this._classes.list();
+			this.deskItems.set(items);
+			await this._findTournament(items);
+		} catch {
+			// the list is refreshed next time the desk opens
+		}
+	}
+
+	protected async copyInvite(id: string): Promise<void> {
+		try {
+			await navigator.clipboard.writeText(`${this.origin}/tournament/${id}`);
+			this.copied.set(true);
+		} catch {
+			this.copied.set(false);
+		}
+	}
+
+	/**
+	 * A tournament or class page shown at the desk, as on the site but inside the World: the tournament
+	 * itself (its lobby, games and results), joining one by its link, a class, or editing a class.
+	 */
+	protected readonly deskPage = signal<{ component: Type<unknown>; injector: Injector } | null>(null);
+	private readonly _injector = inject(Injector);
+	private readonly _route = inject(ActivatedRoute);
+
+	/**
+	 * Asked before the World page is left (canDeactivate): a link to a tournament or class page opens it at
+	 * the desk instead, and the page stays. Anything else (theory, sign-in) leaves as usual.
+	 */
+	keepInWorld(url: string): boolean {
+		const tree = this._router.parseUrl(url);
+		const parts = tree.root.children['primary']?.segments.map((segment) => segment.path) ?? [];
+		const query = tree.queryParams as Record<string, string>;
+		const [first, second] = parts;
+		// only links followed at a desk stay: the site's own menu still goes to its pages
+		if (first === 'world' || !this.desk()) return true;
+		const show = (component: Type<unknown>, place: WorldHouse, id: string, params: Record<string, string> = {}) => {
+			this._showPage(component, place, id, params);
+			return false;
+		};
+		if (first === 'lesson' && second) return show(LessonComponent, this.desk() ?? 'tournaments', second);
+		if (first === 'tournament' && second === 'create') return this._openDeskView('tournaments', 'form');
+		if (first === 'tournament' && second) return show(TournamentJoinComponent, 'tournaments', second);
+		if (first === 'class' && second === 'create') {
+			if (!query['id']) return this._openDeskView('classes', 'form');
+			return show(ClassFormComponent, 'classes', '', { id: query['id'] });
+		}
+		if (first === 'class' && second) return show(ClassDetailComponent, 'classes', second);
+		if (first === 'classes') return this._openDeskView('classes', 'list');
+		if (first === 'online') return this._openDeskView('tournaments', 'list');
+		return true;
+	}
+
+	/** The desk of a house, on its list or its form, as a link to the site's page would have shown. */
+	private _openDeskView(place: WorldHouse, view: 'list' | 'form'): false {
+		if (this.desk() !== place) void this.openDesk(place);
+		this.deskPage.set(null);
+		this.deskView.set(view);
+		return false;
+	}
+
+	/**
+	 * Shows a site page at the desk. The page reads its id from the route, so it gets a route of its own:
+	 * this page's route with the id (and query) of the page it stands for.
+	 */
+	private _showPage(component: Type<unknown>, place: WorldHouse, id: string, query: Record<string, string>): void {
+		if (this.desk() !== place) void this.openDesk(place);
+		this._scene?.pause();
+		// these pages need an account: signed out, the desk asks to sign in instead
+		if (!this._auth.user()) {
+			this.deskPage.set(null);
+			return;
+		}
+		const real = this._route;
+		const snapshot = Object.create(real.snapshot, {
+			paramMap: { value: convertToParamMap({ id }) },
+			queryParamMap: { value: convertToParamMap(query) },
+			params: { value: { id } },
+			queryParams: { value: query },
+		});
+		const route = Object.create(real, { snapshot: { value: snapshot } });
+		const injector = Injector.create({ providers: [{ provide: ActivatedRoute, useValue: route }], parent: this._injector });
+		// a new page each time, so the same component opens afresh for another id
+		this.deskPage.set(null);
+		queueMicrotask(() => this.deskPage.set({ component, injector }));
+	}
+
+	protected readonly copiedWorld = signal(false);
+	protected async copyWorld(id: string): Promise<void> {
+		try {
+			await navigator.clipboard.writeText(`${this.origin}/world?t=${id}`);
+			this.copiedWorld.set(true);
+		} catch {
+			this.copiedWorld.set(false);
+		}
+	}
+
+	/** Into the tournament's shared World: the same page, now with the other players in it. */
+	protected enterShared(id: string): void {
+		this.closeDesk();
+		void this._router.navigate(['/world'], { queryParams: { t: id } });
+	}
+
 	protected interact(): void {
 		this._scene?.interact();
 	}

@@ -22,7 +22,7 @@ import {
 	sideToMove,
 	standings,
 } from '../../feature/classroom/lesson-play';
-import { LessonService } from '../../feature/classroom/lesson.service';
+import { LessonService, Unwatch } from '../../feature/classroom/lesson.service';
 import { LessonToolbarService } from '../../feature/classroom/lesson-toolbar.service';
 import { BONUS_MOVES, loadOpenings, Opening, openingById, openingName, pickOpening, resolveId } from '../../feature/classroom/openings';
 import { pairRound, swissHistory, SwissPlayer } from '../../feature/classroom/swiss';
@@ -213,11 +213,23 @@ export class LessonComponent {
 	});
 
 	private _claimed = '';
+	/** The live listeners: the newest lesson, and its players and games. */
+	private _unwatchLesson: Unwatch | null = null;
+	private _unwatchLive: Unwatch[] = [];
+	private _watchedLesson = '';
+	/** Grows with every `_unwatch`: a listener that was still being set up then is stopped, not kept. */
+	private _watch = 0;
+	private _destroyed = false;
+	private _joining = false;
+	/** The first games heard: a game under way opens on its board. */
+	private _firstGames = true;
 
 	constructor() {
 		this._toolbar.active.set(true);
 		const destroyRef = inject(DestroyRef);
 		destroyRef.onDestroy(() => {
+			this._destroyed = true;
+			this._unwatch();
 			this._toolbar.active.set(false);
 			this._toolbar.canReady.set(false);
 			this._toolbar.view.set('theory');
@@ -352,7 +364,6 @@ export class LessonComponent {
 	protected async startLesson() {
 		await this._act(async () => {
 			this.lesson.set(await this._lessons.start(this._classId));
-			await this._load(false);
 		});
 	}
 
@@ -382,7 +393,6 @@ export class LessonComponent {
 		if (pairing.bye) games.push(base(pairing.bye, null));
 		await this._act(async () => {
 			await this._lessons.startRound(this._classId, lesson.id, games);
-			await this._load(false);
 			this.pickedRound.set(round);
 		});
 	}
@@ -397,7 +407,6 @@ export class LessonComponent {
 		this.confirmFinish.set(false);
 		await this._act(async () => {
 			await this._lessons.finish(this._classId, lesson.id);
-			await this._load(false);
 		});
 	}
 
@@ -501,49 +510,135 @@ export class LessonComponent {
 		}
 	}
 
-	/** Reads the class and its latest lesson; the first read also joins the student to an open lesson. */
+	/**
+	 * Reads the class and the student's openings, then listens to the newest lesson with its players and
+	 * games: whatever anyone saves shows here at once. A student who is not in an open lesson joins it.
+	 */
 	private async _load(first: boolean) {
 		this.problem.set('');
 		this.loading.set(first || !this.klass());
 		try {
 			this.openings.set(await loadOpenings());
 			const klass = await this._classes.get(this._classId);
+			if (this._destroyed) return;
 			this.klass.set(klass);
 			if (!klass) {
 				this.failed.set(true);
+				this.loading.set(false);
 				return;
 			}
 			if (first && klass.kind === 'tournament') this.view.set('tournament');
-			const lesson = await this._lessons.latest(this._classId);
-			this.lesson.set(lesson);
-			this.failed.set(false);
-			if (!lesson) {
-				this.players.set([]);
-				this.games.set([]);
+			this.known.set([...new Set((await this._lessons.knownOpenings()).map(resolveId))]);
+			if (this._destroyed) return;
+			this._unwatch();
+			const watch = this._watch;
+			const stop = await this._lessons.watchLatest(
+				this._classId,
+				(lesson) => {
+					if (watch === this._watch) void this._onLesson(lesson);
+				},
+				(error) => this._lost(error),
+			);
+			if (watch !== this._watch) {
+				stop();
 				return;
 			}
-			const [known, players, games] = await Promise.all([
-				this._lessons.knownOpenings(),
-				this._lessons.players(this._classId, lesson.id),
-				this._lessons.games(this._classId, lesson.id),
-			]);
-			this.known.set([...new Set(known.map(resolveId))]);
-			this.players.set(players);
-			this.games.set(games);
-			const pick = pickOpening(this.openings(), this.known());
-			if (pick && lesson.status === 'open' && !players.some((player) => player.uid === this.uid())) {
-				const joined = await this._lessons.join(this._classId, lesson.id, pick.opening.id);
-				this.players.update((list) => [...list, joined]);
-			}
-			if (first && this.playing()) this.view.set('game');
-			this.now.set(Date.now());
-			await this._remember();
+			this._unwatchLesson = stop;
+			this.failed.set(false);
 		} catch (error) {
 			console.error('Could not open the lesson.', error);
 			this.failed.set(true);
-		} finally {
 			this.loading.set(false);
 		}
+	}
+
+	/** The newest lesson changed: a new one gets listeners of its own for its players and games. */
+	private async _onLesson(lesson: LessonItem | null) {
+		this.lesson.set(lesson);
+		if ((lesson?.id ?? '') === this._watchedLesson) {
+			this.loading.set(false);
+			return;
+		}
+		for (const stop of this._unwatchLive) stop();
+		this._unwatchLive = [];
+		this._watchedLesson = lesson?.id ?? '';
+		this.players.set([]);
+		this.games.set([]);
+		if (!lesson) {
+			this.loading.set(false);
+			return;
+		}
+		const watch = this._watch;
+		// false once the page is closed, read again, or a newer lesson took over
+		const current = () => watch === this._watch && this._watchedLesson === lesson.id;
+		try {
+			const stops = await Promise.all([
+				this._lessons.watchPlayers(
+					this._classId,
+					lesson.id,
+					(players) => {
+						if (current()) void this._onPlayers(players);
+					},
+					(error) => this._lost(error),
+				),
+				this._lessons.watchGames(
+					this._classId,
+					lesson.id,
+					(games) => {
+						if (current()) void this._onGames(games);
+					},
+					(error) => this._lost(error),
+				),
+			]);
+			if (current()) this._unwatchLive = stops;
+			else for (const stop of stops) stop();
+		} catch (error) {
+			this._lost(error);
+		}
+	}
+
+	private async _onPlayers(players: LessonPlayer[]) {
+		this.players.set(players);
+		this.loading.set(false);
+		const lesson = this.lesson();
+		const pick = pickOpening(this.openings(), this.known());
+		if (!lesson || lesson.status !== 'open' || !pick || this._joining || players.some((player) => player.uid === this.uid())) return;
+		this._joining = true;
+		try {
+			await this._lessons.join(this._classId, lesson.id, pick.opening.id);
+		} catch (error) {
+			console.error('Could not join the lesson.', error);
+			this.problem.set('That did not save. Refresh and try again.');
+		} finally {
+			this._joining = false;
+		}
+	}
+
+	private async _onGames(games: LessonGame[]) {
+		this.games.set(games);
+		this.now.set(Date.now());
+		if (this._firstGames) {
+			this._firstGames = false;
+			if (this.playing()) this.view.set('game');
+		}
+		await this._remember();
+	}
+
+	/** A listener stopped (no access, or offline for good): say so; Refresh listens again. */
+	private _lost(error: unknown) {
+		console.error('The lesson stopped updating.', error);
+		this.failed.set(!this.klass());
+		this.problem.set('That did not save. Refresh and try again.');
+		this.loading.set(false);
+	}
+
+	private _unwatch() {
+		this._watch++;
+		this._unwatchLesson?.();
+		this._unwatchLesson = null;
+		for (const stop of this._unwatchLive) stop();
+		this._unwatchLive = [];
+		this._watchedLesson = '';
 	}
 
 	/** A game that followed the lesson line counts the opening as used, so the next lesson teaches another. */

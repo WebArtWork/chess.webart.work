@@ -18,7 +18,16 @@ export interface WorldProgress {
 	rooms: Record<string, RoomProgress>;
 	/** Every puzzle solved in the temple, for the rank. */
 	solved: number;
+	/** The reward for the whole temple has been given (once). */
+	rewarded?: boolean;
+	/** The highest rank level already paid for in coins; the first rank, Visitor, is free. */
+	rankPaid?: number;
 }
+
+/** Coins for completing the whole temple: every lesson read and every room's puzzles solved. */
+export const TEMPLE_REWARD = 100;
+/** Coins for every new rank level reached in the temple. */
+export const RANK_REWARD = 50;
 
 /** The ranks, by puzzles solved; each name is an English i18n key. */
 export const RANKS = [
@@ -31,6 +40,7 @@ export const RANKS = [
 	{ solved: 120, name: 'Master of the temple' },
 	{ solved: 180, name: 'Grandmaster of the temple' },
 	{ solved: 250, name: 'Keeper of the temple' },
+	{ solved: 350, name: 'God of the temple' },
 ];
 
 export function loadProgress(): WorldProgress {
@@ -77,4 +87,20 @@ export function rankOf(solved: number) {
 		/** 0 to 1 of the way to the next rank. */
 		share: next ? (solved - rank.solved) / (next.solved - rank.solved) : 1,
 	};
+}
+
+const SEEN_KEY = 'world-seen-puzzles';
+
+/** The puzzles already put on a table in this browser, so they do not come back while new ones are left. */
+export function loadSeen(): Set<string> {
+	try {
+		const saved = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]');
+		return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []);
+	} catch {
+		return new Set();
+	}
+}
+
+export function saveSeen(seen: Set<string>): void {
+	localStorage.setItem(SEEN_KEY, JSON.stringify([...seen]));
 }
