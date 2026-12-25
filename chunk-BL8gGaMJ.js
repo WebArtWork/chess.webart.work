@@ -1,0 +1,1 @@
+import{b as D}from"./main-HTKIKSBG.js";var o=D(`App`,{web:()=>import(`./chunk-BxcW_WfX.js`).then(e=>new e.AppWeb)});export{o as App};

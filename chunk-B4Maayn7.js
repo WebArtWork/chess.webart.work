@@ -1,0 +1,1 @@
+import{a as Ze,i as G,n as Cs,o as as,r as Ee,s as ge}from"./chunk-BDxIooj1.js";export{Ze as Chess};
