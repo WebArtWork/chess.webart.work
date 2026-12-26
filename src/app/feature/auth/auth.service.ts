@@ -3,9 +3,25 @@ import { Capacitor } from '@capacitor/core';
 import type { User } from 'firebase/auth';
 import { AccountService } from '../account/account.service';
 import { FirebaseService } from '../firebase/firebase.service';
+import { clearPending } from '../progress/progress.queue';
 
-/** Progress kept in the browser (daily, rating and pawns, puzzle practice, review queue, theory lessons); removed with the account. */
-const LOCAL_PROGRESS_KEYS = ['wawchess_daily', 'wawchess_progress', 'wawchess_quiz', 'wawchess_review', 'wawchess_theory'];
+/** The account last signed in here, for the time before Firebase has checked the session. */
+const SESSION_KEY = 'wawchess_uid';
+
+/**
+ * Progress kept in the browser (daily, rating and pawns, puzzle practice, review queue, theory lessons,
+ * the World and its coins); removed with the account.
+ */
+const LOCAL_PROGRESS_KEYS = [
+	'wawchess_daily',
+	'wawchess_progress',
+	'wawchess_quiz',
+	'wawchess_review',
+	'wawchess_theory',
+	'world-progress',
+	'world-seen-puzzles',
+	'coins',
+];
 
 /** How long the saved session may take to be checked before the app carries on as signed out. */
 const SESSION_CHECK_MS = 4000;
@@ -29,6 +45,20 @@ export class AuthService {
 		this._ready ??= this._restore();
 		await this._ready;
 		return this.user() ?? null;
+	}
+
+	/**
+	 * Who earns what is done now. Without a network the session check can fail or take longer than
+	 * SESSION_CHECK_MS, and `user` is empty although nobody signed out: then the last account here.
+	 */
+	accountUid(): string | null {
+		const user = this.user();
+		if (user) return user.uid;
+		try {
+			return localStorage.getItem(SESSION_KEY);
+		} catch {
+			return null;
+		}
 	}
 
 	async signInWithGoogle(): Promise<User> {
@@ -61,6 +91,7 @@ export class AuthService {
 			const { signOut } = await import('firebase/auth');
 			await signOut(auth);
 		}
+		this._remember(null);
 		this.user.set(null);
 	}
 
@@ -95,6 +126,8 @@ export class AuthService {
 		}
 		await deleteUser(user);
 		for (const key of LOCAL_PROGRESS_KEYS) localStorage.removeItem(key);
+		clearPending(user.uid);
+		this._remember(null);
 		this.user.set(null);
 	}
 
@@ -125,6 +158,15 @@ export class AuthService {
 		return provider;
 	}
 
+	private _remember(uid: string | null) {
+		try {
+			if (uid) localStorage.setItem(SESSION_KEY, uid);
+			else localStorage.removeItem(SESSION_KEY);
+		} catch {
+			/* storage unavailable */
+		}
+	}
+
 	private async _restore(): Promise<void> {
 		const auth = await this._firebase.auth();
 		if (!auth) {
@@ -142,6 +184,7 @@ export class AuthService {
 				}
 			};
 			onAuthStateChanged(auth, (user) => {
+				this._remember(user?.uid ?? null);
 				this.user.set(user);
 				done();
 			});

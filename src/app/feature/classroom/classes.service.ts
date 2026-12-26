@@ -1,12 +1,11 @@
 import { inject, Service } from '@angular/core';
 import { AuthService } from '../auth/auth.service';
 import { FirebaseService } from '../firebase/firebase.service';
+import { deleteClass } from './class.delete';
 import { DEFAULT_TIME_CONTROL } from './classroom.const';
 import { ClassInput, ClassItem, TournamentInput } from './classroom.interface';
 
 const MAX_LIST = 100;
-/** Firestore takes at most 500 writes per batch. */
-const BATCH_SIZE = 400;
 
 /** The classes the signed-in user owns or was invited to by email: `classes/{id}`. Rules: firestore.rules. */
 @Service()
@@ -75,8 +74,9 @@ export class ClassesService {
 	async join(item: ClassItem): Promise<void> {
 		const { db, uid } = await this._context();
 		if (item.ownerUid === uid || item.memberUids.includes(uid)) return;
-		const { doc, updateDoc } = await import('firebase/firestore');
-		await updateDoc(doc(db, 'classes', item.id), { memberUids: [...item.memberUids, uid] });
+		const { arrayUnion, doc, updateDoc } = await import('firebase/firestore');
+		// added on the server: others may have joined since the class was read
+		await updateDoc(doc(db, 'classes', item.id), { memberUids: arrayUnion(uid) });
 	}
 
 	/** Only the owner saves, so this also refreshes the creator's name and email on the class. */
@@ -86,29 +86,10 @@ export class ClassesService {
 		await updateDoc(doc(db, 'classes', id), { ...input, ...owner, updatedAt: serverTimestamp() });
 	}
 
-	/**
-	 * Deletes a class the user owns, with its lessons and their games and players: Firestore does
-	 * not delete subcollections with their parent, so they go first.
-	 */
+	/** Deletes a class the user owns, with its lessons and their games and players. */
 	async remove(id: string): Promise<void> {
 		const { db } = await this._context();
-		const { collection, doc, getDocs, writeBatch } = await import('firebase/firestore');
-		const lessons = (await getDocs(collection(db, 'classes', id, 'lessons'))).docs;
-		const children = (
-			await Promise.all(
-				lessons.flatMap((lesson) => [getDocs(collection(lesson.ref, 'games')), getDocs(collection(lesson.ref, 'players'))]),
-			)
-		).flatMap((snapshot) => snapshot.docs);
-		const refs = [...children.map((item) => item.ref), ...lessons.map((item) => item.ref)];
-		for (let i = 0; i < refs.length; i += BATCH_SIZE) {
-			const batch = writeBatch(db);
-			for (const ref of refs.slice(i, i + BATCH_SIZE)) batch.delete(ref);
-			await batch.commit();
-		}
-		// the class last, so the rules can still read it while its lessons are removed
-		const batch = writeBatch(db);
-		batch.delete(doc(db, 'classes', id));
-		await batch.commit();
+		await deleteClass(db, id);
 	}
 
 	private async _context() {
