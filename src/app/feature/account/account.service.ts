@@ -51,9 +51,18 @@ export class AccountService {
 		const db = await this._firebase.firestore();
 		if (!db) throw new Error('Firestore is only available in the browser.');
 
-		const { collection, doc, getDoc, getDocs, query, where, writeBatch } = await import('firebase/firestore');
+		const { arrayRemove, collection, doc, getDoc, getDocs, query, updateDoc, where, writeBatch } = await import('firebase/firestore');
 		const owned = await getDocs(query(collection(db, 'classes'), where('ownerUid', '==', uid)));
 		for (const item of owned.docs) await deleteClass(db, item.id);
+		// the classes of others: their name in each lesson, then their place in the class
+		const joined = await getDocs(query(collection(db, 'classes'), where('memberUids', 'array-contains', uid)));
+		for (const item of joined.docs) {
+			const lessons = (await getDocs(collection(item.ref, 'lessons'))).docs;
+			const last = writeBatch(db);
+			for (const lesson of lessons.slice(0, BATCH_SIZE)) last.delete(doc(lesson.ref, 'players', uid));
+			await last.commit();
+			await updateDoc(item.ref, { memberUids: arrayRemove(uid) });
+		}
 		const remove = async (docs: { ref: Parameters<ReturnType<typeof writeBatch>['delete']>[0] }[]) => {
 			for (let i = 0; i < docs.length; i += BATCH_SIZE) {
 				const batch = writeBatch(db);
