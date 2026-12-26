@@ -1,0 +1,350 @@
+{
+	"schemaVersion": "1.1.0",
+	"libraryId": "chess-world",
+	"units": "meters",
+	"metadata": {
+		"properties": {
+			"assetra": {
+				"project": "chess-world",
+				"name": "Chess training: Temple of chess",
+				"modelsDir": "src/assets/models"
+			}
+		}
+	},
+	"production": {
+		"style": "stylised Greek marble temple props, warm limestone, ivory marble, terracotta red and old gold, soft hand-painted textures, rounded readable forms",
+		"workDir": "Art/Models"
+	},
+	"assets": [
+		{
+			"id": "characters/keeper-sage",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.45,
+					"y": 0,
+					"z": -0.35
+				},
+				"max": {
+					"x": 0.45,
+					"y": 1.8,
+					"z": 0.35
+				}
+			},
+			"placeholder": {
+				"shape": "box",
+				"color": {
+					"r": 0.82,
+					"g": 0.74,
+					"b": 0.6
+				}
+			},
+			"production": {
+				"brief": "a robed Greek sage standing upright, long chiton, beard, holding a scroll in the left hand, calm and wise",
+				"budget": 8000,
+				"textureSize": 1024,
+				"notes": "Nodes named head, arm-left and arm-right so the game keeps animating them; robe sash is a separate mesh named sash so the room colour can tint it."
+			}
+		},
+		{
+			"id": "furniture/chess-table",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.67,
+					"y": 0,
+					"z": -0.67
+				},
+				"max": {
+					"x": 0.67,
+					"y": 1.08,
+					"z": 0.67
+				}
+			},
+			"placeholder": {
+				"shape": "box",
+				"color": {
+					"r": 0.72,
+					"g": 0.68,
+					"b": 0.6
+				}
+			},
+			"production": {
+				"brief": "a heavy stone chess table: stepped dark limestone plinth, marble pedestal block and a dark wooden top with a flat square top for a board",
+				"budget": 3000,
+				"textureSize": 1024,
+				"notes": "Top surface must be flat at y=1.077 m; the checkered board is drawn by the game over it, so leave the top plain."
+			}
+		},
+		{
+			"id": "architecture/column-doric",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.4,
+					"y": 0,
+					"z": -0.4
+				},
+				"max": {
+					"x": 0.4,
+					"y": 4.89,
+					"z": 0.4
+				}
+			},
+			"placeholder": {
+				"shape": "box",
+				"color": {
+					"r": 0.94,
+					"g": 0.86,
+					"b": 0.75
+				}
+			},
+			"production": {
+				"brief": "a fluted Doric marble column with a square plinth base and a flat abacus capital",
+				"budget": 2500,
+				"textureSize": 1024,
+				"notes": "Tileable fluting; no baked lighting."
+			}
+		},
+		{
+			"id": "props/candle-dish",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.12,
+					"y": 0,
+					"z": -0.12
+				},
+				"max": {
+					"x": 0.12,
+					"y": 0.38,
+					"z": 0.12
+				}
+			},
+			"placeholder": {
+				"shape": "box",
+				"color": {
+					"r": 0.77,
+					"g": 0.55,
+					"b": 0.27
+				}
+			},
+			"production": {
+				"brief": "a small gold dish holding a tall white wax candle with a black wick, no flame",
+				"budget": 600,
+				"textureSize": 256,
+				"notes": "The flame is added by the game at the wick tip."
+			}
+		},
+		{
+			"id": "props/urn",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.24,
+					"y": 0,
+					"z": -0.24
+				},
+				"max": {
+					"x": 0.24,
+					"y": 0.65,
+					"z": 0.24
+				}
+			},
+			"placeholder": {
+				"shape": "capsule",
+				"color": {
+					"r": 0.53,
+					"g": 0.24,
+					"b": 0.16
+				}
+			},
+			"production": {
+				"brief": "a terracotta red Greek urn, narrow foot, wide belly, slim neck and flared rim",
+				"budget": 1200,
+				"textureSize": 512,
+				"notes": "Plain red body, no figures, so it stays readable at a distance."
+			}
+		},
+		{
+			"id": "pieces/chess-pawn",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.055,
+					"y": 0,
+					"z": -0.055
+				},
+				"max": {
+					"x": 0.055,
+					"y": 0.122,
+					"z": 0.055
+				}
+			},
+			"placeholder": {
+				"shape": "capsule",
+				"color": {
+					"r": 0.96,
+					"g": 0.93,
+					"b": 0.86
+				}
+			},
+			"production": {
+				"brief": "a chess pawn: round base, short neck and a ball head, turned from one piece, neutral light ivory colour",
+				"budget": 800,
+				"textureSize": 256,
+				"notes": "One material named piece, light neutral, so the game tints it for black."
+			}
+		},
+		{
+			"id": "pieces/chess-rook",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.055,
+					"y": 0,
+					"z": -0.055
+				},
+				"max": {
+					"x": 0.055,
+					"y": 0.144,
+					"z": 0.055
+				}
+			},
+			"placeholder": {
+				"shape": "box",
+				"color": {
+					"r": 0.96,
+					"g": 0.93,
+					"b": 0.86
+				}
+			},
+			"production": {
+				"brief": "a chess rook: round base, straight tower with four merlons on top, neutral light ivory colour",
+				"budget": 900,
+				"textureSize": 256,
+				"notes": "One material named piece."
+			}
+		},
+		{
+			"id": "pieces/chess-knight",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.055,
+					"y": 0,
+					"z": -0.055
+				},
+				"max": {
+					"x": 0.055,
+					"y": 0.18,
+					"z": 0.055
+				}
+			},
+			"placeholder": {
+				"shape": "box",
+				"color": {
+					"r": 0.96,
+					"g": 0.93,
+					"b": 0.86
+				}
+			},
+			"production": {
+				"brief": "a chess knight: round base and a carved horse head in profile facing +Z, neutral light ivory colour",
+				"budget": 1500,
+				"textureSize": 256,
+				"notes": "One material named piece. The horse looks along +Z."
+			}
+		},
+		{
+			"id": "pieces/chess-bishop",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.055,
+					"y": 0,
+					"z": -0.055
+				},
+				"max": {
+					"x": 0.055,
+					"y": 0.182,
+					"z": 0.055
+				}
+			},
+			"placeholder": {
+				"shape": "capsule",
+				"color": {
+					"r": 0.96,
+					"g": 0.93,
+					"b": 0.86
+				}
+			},
+			"production": {
+				"brief": "a chess bishop: round base, tall body with a pointed mitre carrying a small ball and a slit, neutral light ivory colour",
+				"budget": 1100,
+				"textureSize": 256,
+				"notes": "One material named piece."
+			}
+		},
+		{
+			"id": "pieces/chess-queen",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.055,
+					"y": 0,
+					"z": -0.055
+				},
+				"max": {
+					"x": 0.055,
+					"y": 0.194,
+					"z": 0.055
+				}
+			},
+			"placeholder": {
+				"shape": "capsule",
+				"color": {
+					"r": 0.96,
+					"g": 0.93,
+					"b": 0.86
+				}
+			},
+			"production": {
+				"brief": "a chess queen: round base, tall body and a crown ring of eight small balls with one ball on top, neutral light ivory colour",
+				"budget": 1400,
+				"textureSize": 256,
+				"notes": "One material named piece; crown balls in the same material."
+			}
+		},
+		{
+			"id": "pieces/chess-king",
+			"kind": "model",
+			"bounds": {
+				"min": {
+					"x": -0.055,
+					"y": 0,
+					"z": -0.055
+				},
+				"max": {
+					"x": 0.055,
+					"y": 0.247,
+					"z": 0.055
+				}
+			},
+			"placeholder": {
+				"shape": "capsule",
+				"color": {
+					"r": 0.96,
+					"g": 0.93,
+					"b": 0.86
+				}
+			},
+			"production": {
+				"brief": "a chess king: round base, tall body, crown and a small cross on top, neutral light ivory colour",
+				"budget": 1400,
+				"textureSize": 256,
+				"notes": "One material named piece; cross in the same material."
+			}
+		}
+	]
+}

@@ -1,0 +1,1 @@
+import{t as M}from"./chunk-CwTLAs7B.js";import"./chunk-DpBI-EqX.js";import"./main-4QFYAPRC.js";export{M as TournamentJoinComponent};

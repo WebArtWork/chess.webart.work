@@ -1,0 +1,1 @@
+import{t as U}from"./chunk-_TI7JhHp.js";import"./chunk-DpBI-EqX.js";import"./main-4QFYAPRC.js";export{U as ClassDetailComponent};
