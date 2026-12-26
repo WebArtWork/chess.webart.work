@@ -103,8 +103,11 @@ service cloud.firestore {
 		}
 
 		match /classes/{classId} {
-			allow read: if signedIn()
+			// the link opens one class by its id; nobody can list the classes of others, which name their owners
+			allow get: if signedIn()
 				&& (resource.data.ownerUid == request.auth.uid || isMate(resource.data) || resource.data.get('joinByLink', false) == true);
+			allow list: if signedIn()
+				&& (resource.data.ownerUid == request.auth.uid || isMate(resource.data));
 			allow create: if signedIn()
 				&& validClass(request.resource.data)
 				&& request.resource.data.createdAt == request.time;
@@ -118,6 +121,11 @@ service cloud.firestore {
 				&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids'])
 				&& request.resource.data.memberUids == resource.data.get('memberUids', []).concat([request.auth.uid])
 				&& request.resource.data.memberUids.size() <= 200;
+			// leaving, with the account: a member takes only themselves off the list
+			allow update: if signedIn()
+				&& request.auth.uid in resource.data.get('memberUids', [])
+				&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids'])
+				&& request.resource.data.memberUids == resource.data.memberUids.removeAll([request.auth.uid]);
 			allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
 
 			// The class's own document says who the owner and the class mates are.

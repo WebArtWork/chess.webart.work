@@ -1,9 +1,13 @@
 import { inject, Service } from '@angular/core';
 import type { User } from 'firebase/auth';
+import { deleteClass } from '../classroom/class.delete';
 import { FirebaseService } from '../firebase/firebase.service';
 
-/** Subcollections of `users/{uid}`; see firestore.rules. */
-const USER_COLLECTIONS = ['games', 'events', 'progress', 'openings', 'friends'];
+/**
+ * Subcollections of `users/{uid}`; see firestore.rules. Progress goes before the events: without it
+ * the rules let no new event in.
+ */
+const USER_COLLECTIONS = ['games', 'progress', 'events', 'openings', 'friends'];
 /** Firestore allows 500 writes per batch. */
 const BATCH_SIZE = 400;
 
@@ -47,16 +51,18 @@ export class AccountService {
 		const db = await this._firebase.firestore();
 		if (!db) throw new Error('Firestore is only available in the browser.');
 
-		const { collection, doc, getDoc, getDocs, query, where, writeBatch } = await import('firebase/firestore');
-		// the lessons of the classes this user owns: Firestore does not delete subcollections with their parent
+		const { arrayRemove, collection, doc, getDoc, getDocs, query, updateDoc, where, writeBatch } = await import('firebase/firestore');
 		const owned = await getDocs(query(collection(db, 'classes'), where('ownerUid', '==', uid)));
-		const lessons = (
-			await Promise.all(owned.docs.map((item) => getDocs(collection(db, 'classes', item.id, 'lessons'))))
-		).flatMap((snapshot) => snapshot.docs);
-		const groups = [
-			...lessons.flatMap((lesson) => [collection(lesson.ref, 'games'), collection(lesson.ref, 'players')]),
-			...USER_COLLECTIONS.map((name) => collection(db, 'users', uid, name)),
-		];
+		for (const item of owned.docs) await deleteClass(db, item.id);
+		// the classes of others: their name in each lesson, then their place in the class
+		const joined = await getDocs(query(collection(db, 'classes'), where('memberUids', 'array-contains', uid)));
+		for (const item of joined.docs) {
+			const lessons = (await getDocs(collection(item.ref, 'lessons'))).docs;
+			const last = writeBatch(db);
+			for (const lesson of lessons.slice(0, BATCH_SIZE)) last.delete(doc(lesson.ref, 'players', uid));
+			await last.commit();
+			await updateDoc(item.ref, { memberUids: arrayRemove(uid) });
+		}
 		const remove = async (docs: { ref: Parameters<ReturnType<typeof writeBatch>['delete']>[0] }[]) => {
 			for (let i = 0; i < docs.length; i += BATCH_SIZE) {
 				const batch = writeBatch(db);
@@ -64,10 +70,7 @@ export class AccountService {
 				await batch.commit();
 			}
 		};
-		for (const source of groups) await remove((await getDocs(source)).docs);
-		// then the lessons themselves, then the classes
-		await remove(lessons);
-		await remove(owned.docs);
+		for (const name of USER_COLLECTIONS) await remove((await getDocs(collection(db, 'users', uid, name))).docs);
 		// the profile and the nick it names go together, so the nick is free again
 		const nick = String((await getDoc(doc(db, 'users', uid))).data()?.['nick'] ?? '');
 		const last = writeBatch(db);
